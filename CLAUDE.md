@@ -36,6 +36,7 @@ Build one feature at a time through the full cycle:
 
 - `spec.md` describes what and why, with no tech stack. Technical choices belong in `plan.md` and come from the Effective Answers.
 - The user reviews each generated artifact before the next step. Commit after each step.
+- In a new session, `/next` ([.claude/skills/next/SKILL.md](.claude/skills/next/SKILL.md)) reports the current feature, its stage and the next command.
 
 Planned features:
 
