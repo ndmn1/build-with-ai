@@ -42,8 +42,8 @@ Planned features:
 
 | Feature | Scope |
 |---|---|
-| 001 | Foundation + Events CRUD |
-| 002 | Multi-tenancy, auth, audit trail |
+| 001 | Foundation + Events CRUD; API docs page, security headers and request limits, trace export, CI pipeline, container image |
+| 002 | Multi-tenancy, auth, audit trail; rate limiting, CORS |
 | 003 | Venues + ticket types |
 | 004 | Orders: idempotent purchase, seat concurrency, payment sandbox |
 | 005 | Background workers |
