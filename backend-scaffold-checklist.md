@@ -539,7 +539,7 @@ CI: oasdiff breaking api/openapi.yaml <generated spec> → fail on difference
 **Level:** MUST  
 **Triggered by:** API01 = "REST" / "REST + gRPC" AND API09 = "Contract-first (OpenAPI spec written first)"  
 **Applies?:** No  
-**Notes / evidence:** —
+**Notes / evidence:** API09 = Code-first (contract-first deferred for time).
 
 ---
 
@@ -603,8 +603,8 @@ Client credentials token with scope 'orders.read' validated by a separate policy
 
 **Level:** MUST  
 **Triggered by:** I03 ≠ "Not needed"  
-**Applies?:** No  
-**Notes / evidence:** —
+**Applies?:** Deferred (Phase 2)  
+**Notes / evidence:** Planned after Phase 1 core items are complete.
 
 ---
 
@@ -663,7 +663,7 @@ tenant_id claim → ITenantContext (scoped)
 
 **Level:** MUST  
 **Triggered by:** I04 ≠ "No"  
-**Applies?:** No  
+**Applies?:** Yes  
 **Notes / evidence:** —
 
 ---
@@ -682,7 +682,7 @@ SaveChangesInterceptor writes AuditEvent rows for Product create / update / dele
 
 **Level:** MUST  
 **Triggered by:** SEC04 = "Yes"  
-**Applies?:** No  
+**Applies?:** Yes  
 **Notes / evidence:** —
 
 ---
@@ -878,8 +878,8 @@ LocalStack SQS in docker-compose.yml
 
 **Level:** MUST  
 **Triggered by:** B02 ≠ "None"  
-**Applies?:** No  
-**Notes / evidence:** —
+**Applies?:** Deferred (Phase 2)  
+**Notes / evidence:** Planned after Phase 1 core items are complete.
 
 ---
 
@@ -920,8 +920,8 @@ Redis via AddStackExchangeRedisCache
 
 **Level:** MUST  
 **Triggered by:** B04 ≠ "None"  
-**Applies?:** No  
-**Notes / evidence:** —
+**Applies?:** Deferred (Phase 2)  
+**Notes / evidence:** Planned after Phase 1 core items are complete.
 
 ---
 
@@ -940,8 +940,8 @@ MinIO / LocalStack S3 in docker-compose.yml
 
 **Level:** MUST  
 **Triggered by:** B05 ≠ "None"  
-**Applies?:** No  
-**Notes / evidence:** —
+**Applies?:** Deferred (Phase 2)  
+**Notes / evidence:** Planned after Phase 1 core items are complete.
 
 ---
 
@@ -960,8 +960,8 @@ Mailpit as local SMTP in docker-compose.yml
 
 **Level:** SHOULD  
 **Triggered by:** B06 ≠ "None"  
-**Applies?:** No  
-**Notes / evidence:** —
+**Applies?:** Deferred (Phase 2)  
+**Notes / evidence:** Planned after Phase 1 core items are complete.
 
 ---
 
@@ -979,8 +979,8 @@ app.MapHub<NotificationsHub>("/hubs/notifications").RequireAuthorization();
 
 **Level:** MUST  
 **Triggered by:** B07 ≠ "None"  
-**Applies?:** No  
-**Notes / evidence:** —
+**Applies?:** Deferred (Phase 2)  
+**Notes / evidence:** Planned after Phase 1 core items are complete.
 
 ---
 
@@ -1232,7 +1232,7 @@ Types.InAssembly(typeof(Product).Assembly).ShouldNot().HaveDependencyOn("Microso
 
 **Level:** MUST  
 **Triggered by:** T04.ARCH = Yes  
-**Applies?:** No  
+**Applies?:** Yes  
 **Notes / evidence:** —
 
 ---
@@ -1251,8 +1251,8 @@ smoke/products.http or Playwright API tests run after deployment
 
 **Level:** SHOULD  
 **Triggered by:** T04.E2E = Yes  
-**Applies?:** No  
-**Notes / evidence:** —
+**Applies?:** Deferred (Phase 3)  
+**Notes / evidence:** Optional; needs a deployed environment. OPS items may be delivered as docs only.
 
 ---
 
@@ -1337,8 +1337,8 @@ deploy job: migrate (bundle) → deploy → wait /health/ready → done; rollbac
 
 **Level:** MUST  
 **Triggered by:** P03 ≠ "Prototype / proof of concept"  
-**Applies?:** Pending  
-**Notes / evidence:** —
+**Applies?:** Deferred (Phase 3)  
+**Notes / evidence:** Optional; needs a deployed environment. OPS items may be delivered as docs only.
 
 ---
 
@@ -1356,8 +1356,8 @@ RDS automated backups 7 days; restore steps in docs/runbooks/restore.md
 
 **Level:** MUST  
 **Triggered by:** P03 ≠ "Prototype / proof of concept"  
-**Applies?:** Pending  
-**Notes / evidence:** —
+**Applies?:** Deferred (Phase 3)  
+**Notes / evidence:** Optional; needs a deployed environment. OPS items may be delivered as docs only.
 
 ---
 
@@ -1375,8 +1375,8 @@ Alert: 5xx > 2% for 5 min → runbook docs/runbooks/high-error-rate.md
 
 **Level:** SHOULD  
 **Triggered by:** P03 ≠ "Prototype / proof of concept"  
-**Applies?:** Pending  
-**Notes / evidence:** —
+**Applies?:** Deferred (Phase 3)  
+**Notes / evidence:** Optional; needs a deployed environment. OPS items may be delivered as docs only.
 
 ---
 
