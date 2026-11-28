@@ -1,0 +1,27 @@
+#!/bin/sh
+# Enforces the commit format from CLAUDE.md:
+#   <type>: <summary>
+#   - <detail>
+# Lines after the first must be "- " bullets, blank, or git trailers (Key: value).
+msg_file="$1"
+first=$(head -n 1 "$msg_file")
+
+# Let git-generated merge / revert / fixup messages through.
+case "$first" in
+  Merge*|Revert*|fixup!*|squash!*) exit 0 ;;
+esac
+
+types='feat|fix|docs|refactor|test|build|ci|chore|perf|style'
+if ! printf '%s\n' "$first" | grep -Eq "^($types): [^A-Z].*[^.]$"; then
+  echo "commit-msg: first line must be '<type>: <summary>'" >&2
+  echo "  type: $types; summary lowercase, no trailing period" >&2
+  echo "  got:  $first" >&2
+  exit 1
+fi
+
+bad=$(tail -n +2 "$msg_file" | grep -v '^#' | grep -Ev '^$|^- .+|^[A-Za-z-]+: .+' | head -n 1)
+if [ -n "$bad" ]; then
+  echo "commit-msg: detail lines must start with '- '" >&2
+  echo "  got:  $bad" >&2
+  exit 1
+fi
