@@ -6,9 +6,8 @@ items pass their "How to verify" step.
 
 - **Last updated**: 2026-11-29, feature [001-foundation-events-crud](../specs/001-foundation-events-crud/spec.md)
 - **Evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4, and the GitHub Actions
-  `ci` workflow: run on `main` at `8ae15eb` with `build-test`, `security` and `image` all successful.
-  The later commits (T113, T115–T118) are verified locally and not pushed yet; their `ci` run is
-  still to be recorded.
+  `ci` workflow: run on `main` at `89dd9ed` (includes T113, T115–T118) with `build-test`, `security`
+  and `image` all successful; the earlier run at `8ae15eb` was also green.
 
 Status values: **Pass** (verified), **Partial** (the 001 part is verified; the rest is scheduled),
 **Pending** (scheduled in a later feature).
@@ -43,7 +42,7 @@ and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
 | `docker build` | Pass, 198 MB; `docker inspect` user = `app` (non-root) |
 | Container smoke run (`ASPNETCORE_ENVIRONMENT=Staging`) | `/health/live` 200; 404 ProblemDetails with `traceId`, `correlationId`, `nosniff`, `no-store`; JSON log lines with all required fields |
 | gitleaks v8.30.1 over full history | 17 commits scanned locally, no leaks |
-| GitHub Actions `ci` on `main` (`8ae15eb`) | `build-test` success (format, 0-warning build, tests, coverage gate, pending-model check, bundle), `security` success, `image` success |
+| GitHub Actions `ci` on `main` (`89dd9ed`, run 46287171669) | `build-test` success (format, 0-warning build, tests, coverage gate, pending-model check, bundle), `security` success, `image` success |
 
 ### Negative checks (SC-010, T111)
 
