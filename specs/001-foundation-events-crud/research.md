@@ -19,8 +19,8 @@ introduces an alternative to an Effective Answer.
   but never silently builds with 11, so CI and developers use the same compiler (`CB-01`).
 - **Alternatives considered**: `net11.0` (not LTS, violates `L02`); `rollForward: latestMajor`
   (would let SDK 11 build, which removes the pin).
-- **Environment note**: the current development machine has SDKs 8.0 and 11.0 but no 10.0 SDK.
-  The README prerequisites list the .NET 10 SDK, and the developer must install it.
+- **Environment note**: the README lists the .NET 10 SDK as a prerequisite. Feature 001 was built
+  and verified with SDK 10.0.404, which `rollForward: latestFeature` accepts.
 
 ## R2. API style inside ASP.NET Core: controllers vs minimal APIs
 
@@ -122,7 +122,9 @@ introduces an alternative to an Effective Answer.
 
 ## R9. Database provider neutrality and migrations
 
-- **Decision**: `Database:Provider` (enum, default `PostgreSql`) + `Database:ConnectionString`.
+- **Decision**: `Database:Provider` (text, default `PostgreSql`, parsed into the `DatabaseProvider`
+  enum; binding it as text lets an unsupported value fail options validation with a message naming
+  the key, instead of a binder exception) + `Database:ConnectionString`.
   One `switch` in `Infrastructure/Persistence/DatabaseProviderExtensions.cs` calls `UseNpgsql`.
   Only PostgreSQL is implemented in 001. Any other value fails options validation at startup with
   a clear message. EF Core migrations live in `Infrastructure/Persistence/Migrations`. Table and
@@ -151,10 +153,12 @@ introduces an alternative to an Effective Answer.
     `[ApiController]` client-error mapping and from `UseStatusCodePages` (unknown route 404, 405
     and the timeout status). A 413 comes through the exception handler (R15).
   - `GlobalExceptionHandler : IExceptionHandler` maps `DomainValidationException` and
-    `FluentValidation.ValidationException` → 400, `NotFoundException` → 404,
-    `ConflictException` / `DbUpdateConcurrencyException` / unique or check constraint
-    `DbUpdateException` → 409, `BadHttpRequestException` → its status code (413, 400 for malformed
-    bodies), and anything else → 500 "An unexpected error occurred". Outside Development, detail
+    `FluentValidation.ValidationException` → 400, `NotFoundException` → 404, `ConflictException`
+    → 409, `BadHttpRequestException` → its status code (413, 400 for malformed bodies), and
+    anything else → 500 "An unexpected error occurred". Database failures reach it as
+    `ConflictException`: Infrastructure's `UnitOfWork` translates `DbUpdateConcurrencyException`
+    and unique or check constraint `DbUpdateException`s, so the Api layer never sees provider
+    exception types (`DAT-02`). Outside Development, detail
     never contains exception messages, stack traces or SQL (`API-07`).
   - **Logged exactly once**: the handler logs 4xx at Warning and 5xx at Error, with correlation ID.
     The built-in exception-handler diagnostics are suppressed for handled exceptions
