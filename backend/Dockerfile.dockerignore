@@ -1,0 +1,11 @@
+# Used by `docker build -f backend/Dockerfile .` (build context = repository root).
+# Allow-list: only what the image build needs is sent to Docker.
+*
+!.editorconfig
+!backend/global.json
+!backend/Directory.Build.props
+!backend/Directory.Packages.props
+!backend/src/
+**/bin/
+**/obj/
+**/TestResults/

@@ -1,0 +1,68 @@
+using System.Diagnostics;
+using Acme.Ticketing.Api.Options;
+using Microsoft.Extensions.Options;
+using OpenTelemetry;
+using OpenTelemetry.Exporter;
+using OpenTelemetry.Metrics;
+using OpenTelemetry.Resources;
+using OpenTelemetry.Trace;
+
+namespace Acme.Ticketing.Api.Observability;
+
+/// <summary>
+/// Tracing and metrics (OBS-05, research R14): ASP.NET Core and HttpClient spans, runtime and ASP.NET
+/// Core metrics, and an OTLP exporter only when <c>OpenTelemetry:OtlpEndpoint</c> is set. Database spans
+/// are registered by Infrastructure, which owns the provider. The exporters are created from the
+/// validated settings when the providers are built, so settings added by the host are honoured.
+/// </summary>
+public static class OpenTelemetrySetup
+{
+    public static IServiceCollection AddApiOpenTelemetry(this IServiceCollection services)
+    {
+        services.AddOptions<OpenTelemetryOptions>()
+            .BindConfiguration(OpenTelemetryOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<OpenTelemetryOptions>, OpenTelemetryOptionsValidator>();
+
+        services.AddOpenTelemetry()
+            .ConfigureResource(resource => resource.AddDetector(sp =>
+            {
+                var options = sp.GetRequiredService<IOptions<OpenTelemetryOptions>>().Value;
+                return new ServiceResourceDetector(options.ServiceName, LoggingSetup.ApplicationVersion);
+            }))
+            .WithTracing(tracing => tracing
+                .AddAspNetCoreInstrumentation()
+                .AddHttpClientInstrumentation()
+                .AddProcessor(sp => CreateTraceExportProcessor(sp.GetRequiredService<IOptions<OpenTelemetryOptions>>().Value)))
+            .WithMetrics(metrics => metrics
+                .AddAspNetCoreInstrumentation()
+                .AddRuntimeInstrumentation()
+                .AddReader(sp => CreateMetricReader(sp.GetRequiredService<IOptions<OpenTelemetryOptions>>().Value)));
+
+        return services;
+    }
+
+    private static BaseProcessor<Activity> CreateTraceExportProcessor(OpenTelemetryOptions options) =>
+        options.OtlpEndpointUri is { } endpoint
+            ? new BatchActivityExportProcessor(new OtlpTraceExporter(new OtlpExporterOptions { Endpoint = endpoint }))
+            : new CompositeProcessor<Activity>([]);
+
+    private static PeriodicExportingMetricReader CreateMetricReader(OpenTelemetryOptions options) =>
+        new PeriodicExportingMetricReader(
+            options.OtlpEndpointUri is { } endpoint
+                ? new OtlpMetricExporter(new OtlpExporterOptions { Endpoint = endpoint })
+                : new NoopMetricExporter());
+
+    private sealed class ServiceResourceDetector(string serviceName, string version) : IResourceDetector
+    {
+        public Resource Detect() =>
+            ResourceBuilder.CreateEmpty().AddService(serviceName, serviceVersion: version).Build();
+    }
+
+    /// <summary>Keeps the metric pipeline valid when export is off; collected values are discarded.</summary>
+    private sealed class NoopMetricExporter : BaseExporter<Metric>
+    {
+        public override ExportResult Export(in Batch<Metric> batch) => ExportResult.Success;
+    }
+}

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A project for building software effectively with AI, using Spec Kit (spec-driven development). The product is **Acme.Ticketing**: a multi-tenant event ticketing SaaS (MVP stage). Organizers (tenants) create events, venues and ticket types and sell tickets; attendees buy tickets; door staff check attendees in.
 
-The repository holds the backend API (C# / ASP.NET Core, in `src/` and `tests/`) and, from feature 008, three Next.js frontend apps in `web/` (`FE01`–`FE03`): an organizer portal, an attendee storefront and a door check-in app.
+The repository holds the backend API (C# / ASP.NET Core, in `backend/`: `backend/src` and `backend/tests`) and, from feature 008, three Next.js frontend apps in `web/` (`FE01`–`FE03`): an organizer portal, an attendee storefront and a door check-in app.
 
 There is no application code yet. Build, lint and test commands will be added here once feature 001 creates the solution.
 

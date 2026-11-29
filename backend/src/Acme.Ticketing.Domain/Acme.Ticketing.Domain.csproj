@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Domain: plain C#, no framework or database packages (A01, TST-05). -->
+  <PropertyGroup>
+    <RootNamespace>Acme.Ticketing.Domain</RootNamespace>
+  </PropertyGroup>
+</Project>

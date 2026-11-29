@@ -110,6 +110,9 @@ specs/001-foundation-events-crud/
 
 ### Source Code (repository root)
 
+> **Layout:** the backend lives in `backend/`, beside the frontend's `web/`. Paths in this document such as `src/...`, `tests/...`, `global.json` or `Dockerfile` are relative to `backend/` (constitution v1.1.1, `FE03` note).
+
+
 ```text
 .github/
 ├── workflows/ci.yml                 # build-test → security → image

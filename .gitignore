@@ -1,0 +1,37 @@
+# Build output
+bin/
+obj/
+artifacts/
+*.user
+*.suo
+*.userprefs
+packages/
+
+# IDEs and OS files
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+
+# Secrets: never commit (CB-05). User secrets live outside the repository.
+.env
+.env.*
+!.env.example
+secrets.json
+appsettings.*.local.json
+
+# Test and coverage output
+TestResults/
+coverage/
+coverage-report/
+*.coverage
+*.cobertura.xml
+
+# EF bundles
+efbundle
+efbundle.exe
+*.log

@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Acme.Ticketing.Domain/Acme.Ticketing.Domain.csproj" />
+    <Project Path="src/Acme.Ticketing.Application/Acme.Ticketing.Application.csproj" />
+    <Project Path="src/Acme.Ticketing.Infrastructure/Acme.Ticketing.Infrastructure.csproj" />
+    <Project Path="src/Acme.Ticketing.Api/Acme.Ticketing.Api.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Acme.Ticketing.UnitTests/Acme.Ticketing.UnitTests.csproj" />
+    <Project Path="tests/Acme.Ticketing.IntegrationTests/Acme.Ticketing.IntegrationTests.csproj" />
+    <Project Path="tests/Acme.Ticketing.ArchitectureTests/Acme.Ticketing.ArchitectureTests.csproj" />
+  </Folder>
+</Solution>

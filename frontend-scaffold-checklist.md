@@ -715,7 +715,7 @@ pnpm --filter e2e test
 **Example (baseline profile: Next.js / pnpm):**
 
 ```text
-.github/workflows/ci.yml: job web (paths: web/**, src/Acme.Ticketing.Api/**)
+.github/workflows/ci.yml: job web (paths: web/**, backend/src/Acme.Ticketing.Api/**)
 ```
 
 **How to verify:** A change under `web/` triggers the frontend jobs; a lint warning fails them.

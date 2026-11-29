@@ -1,0 +1,5 @@
+# Keep LF in the repository and working tree on every OS, matching .editorconfig (CB-06).
+* text=auto eol=lf
+*.{cmd,bat} text eol=crlf
+*.png binary
+*.jpg binary

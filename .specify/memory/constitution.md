@@ -3,7 +3,7 @@
 Acme.Ticketing is a multi-tenant event ticketing SaaS at MVP stage (`P01`–`P04`). Organizers
 (tenants) create events, venues and ticket types and sell tickets; attendees buy tickets and
 receive QR-code tickets; door staff and scanner apps check attendees in. The repository holds the
-backend API and, from feature 008, three frontend apps (`FE01`): an organizer portal, an attendee
+backend API in `backend/` and, from feature 008, three frontend apps in `web/` (`FE01`, `FE03`): an organizer portal, an attendee
 storefront and a door check-in app.
 
 This constitution is derived from these sources of truth: [configuration.md](../../configuration.md)
@@ -21,7 +21,9 @@ hyphen (`CB-03`, `API-05`, `SEC-06`). Both are cited unchanged. Note that `API05
 ### I. Clean Architecture & One Composition Root
 
 - The solution MUST follow Clean Architecture (`A01`) with projects
-  `Acme.Ticketing.Domain`, `.Application`, `.Infrastructure` and `.Api` (`P02`).
+  `Acme.Ticketing.Domain`, `.Application`, `.Infrastructure` and `.Api` (`P02`). The backend
+  solution, its projects (`backend/src`, `backend/tests`) and its .NET build files live in
+  `backend/`, beside the frontend's `web/` (`FE03`).
 - Dependencies MUST point inward: Api → Application → Domain; Infrastructure → Application,
   Domain. Domain MUST NOT reference any framework, ORM, database or cloud package.
 - Each layer MUST expose exactly one `Add<Layer>()` registration method. `Program.cs` MUST only
@@ -324,4 +326,4 @@ in CLAUDE.md (enforced by `.githooks/commit-msg`).
   MUST verify compliance with principles I–VIII. Any justified deviation MUST be recorded in the
   plan's Complexity Tracking table. `docs/compliance-report.md` is the running record (`OPS-04`).
 
-**Version**: 1.1.0 | **Ratified**: 2026-11-29 | **Last Amended**: 2026-11-29
+**Version**: 1.1.1 | **Ratified**: 2026-11-29 | **Last Amended**: 2026-11-29

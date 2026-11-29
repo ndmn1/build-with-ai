@@ -1,0 +1,94 @@
+using Acme.Ticketing.Api;
+using ArchUnitNET.Domain;
+using ArchUnitNET.Fluent;
+using ArchUnitNET.Fluent.Syntax.Elements.Types;
+using ArchUnitNET.Loader;
+using static ArchUnitNET.Fluent.ArchRuleDefinition;
+using ApplicationLayer = Acme.Ticketing.Application.DependencyInjection;
+using Assembly = System.Reflection.Assembly;
+using DomainEntity = Acme.Ticketing.Domain.Common.Entity;
+using InfrastructureLayer = Acme.Ticketing.Infrastructure.DependencyInjection;
+
+namespace Acme.Ticketing.ArchitectureTests;
+
+/// <summary>
+/// Clean Architecture dependency rules (A01, TST-05; FR-001, SC-008): dependencies point inward and
+/// provider-specific code stays in Infrastructure.
+/// </summary>
+public sealed class LayerDependencyTests
+{
+    private static readonly Assembly DomainAssembly = typeof(DomainEntity).Assembly;
+    private static readonly Assembly ApplicationAssembly = typeof(ApplicationLayer).Assembly;
+    private static readonly Assembly InfrastructureAssembly = typeof(InfrastructureLayer).Assembly;
+    private static readonly Assembly ApiAssembly = typeof(DependencyInjection).Assembly;
+
+    private static readonly Architecture Architecture = new ArchLoader()
+        .LoadAssemblies(DomainAssembly, ApplicationAssembly, InfrastructureAssembly, ApiAssembly)
+        .Build();
+
+    private const string EntityFrameworkCore = @"^Microsoft\.EntityFrameworkCore(\..*)?$";
+    private const string AspNetCore = @"^Microsoft\.AspNetCore(\..*)?$";
+    private const string Npgsql = @"^Npgsql(\..*)?$";
+
+    [Fact]
+    public void Domain_does_not_depend_on_frameworks_databases_or_other_layers()
+    {
+        AssertNoViolations(TypesIn(DomainAssembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(EntityFrameworkCore));
+        AssertNoViolations(TypesIn(DomainAssembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(AspNetCore));
+        AssertNoViolations(TypesIn(DomainAssembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(Npgsql));
+        AssertNoViolations(TypesIn(DomainAssembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(@"^Acme\.Ticketing\.(Application|Infrastructure|Api)(\..*)?$"));
+    }
+
+    [Fact]
+    public void Domain_assembly_references_no_package_or_other_layer()
+    {
+        var references = DomainAssembly.GetReferencedAssemblies().Select(a => a.Name!).ToList();
+
+        references.ShouldNotContain(n => n.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.Ordinal));
+        references.ShouldNotContain(n => n.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal));
+        references.ShouldNotContain(n => n.StartsWith("Npgsql", StringComparison.Ordinal));
+        references.ShouldNotContain(n => n.StartsWith("Acme.Ticketing.", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Application_depends_only_on_domain()
+    {
+        AssertNoViolations(TypesIn(ApplicationAssembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(@"^Acme\.Ticketing\.(Infrastructure|Api)(\..*)?$"));
+        AssertNoViolations(TypesIn(ApplicationAssembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(EntityFrameworkCore));
+        AssertNoViolations(TypesIn(ApplicationAssembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(AspNetCore));
+        AssertNoViolations(TypesIn(ApplicationAssembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(Npgsql));
+    }
+
+    [Fact]
+    public void Infrastructure_does_not_depend_on_api()
+    {
+        AssertNoViolations(TypesIn(InfrastructureAssembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(@"^Acme\.Ticketing\.Api(\..*)?$"));
+    }
+
+    [Fact]
+    public void Npgsql_is_referenced_only_from_infrastructure()
+    {
+        foreach (var assembly in new[] { DomainAssembly, ApplicationAssembly, ApiAssembly })
+        {
+            AssertNoViolations(TypesIn(assembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(Npgsql));
+        }
+    }
+
+    [Fact]
+    public void Api_reaches_infrastructure_only_from_program()
+    {
+        var rule = Types().That().ResideInAssembly(ApiAssembly)
+            .And().DoNotHaveFullNameMatching(@"^Program(\+.*)?$")
+            .Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(@"^Acme\.Ticketing\.Infrastructure(\..*)?$");
+
+        AssertNoViolations(rule);
+    }
+
+    private static GivenTypesConjunction TypesIn(Assembly assembly) => Types().That().ResideInAssembly(assembly);
+
+    private static void AssertNoViolations(IArchRule rule)
+    {
+        var violations = rule.Evaluate(Architecture).Where(r => !r.Passed).Select(r => r.Description).ToList();
+        violations.ShouldBeEmpty($"Architecture rule violated: {rule.Description}");
+    }
+}

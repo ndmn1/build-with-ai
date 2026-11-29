@@ -1,0 +1,166 @@
+using Acme.Ticketing.Api.Infrastructure;
+using Acme.Ticketing.Api.Middleware;
+using Acme.Ticketing.Api.Observability;
+using Acme.Ticketing.Api.OpenApi;
+using Acme.Ticketing.Api.Options;
+using Acme.Ticketing.Application.Abstractions;
+using Asp.Versioning;
+using FluentValidation;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.Http.Timeouts;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.HttpsPolicy;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.Options;
+
+namespace Acme.Ticketing.Api;
+
+/// <summary>The Api layer's single composition root (CB-03): service registration and the request pipeline.</summary>
+public static class DependencyInjection
+{
+    public const string ReadyTag = "ready";
+
+    public static WebApplicationBuilder AddApi(this WebApplicationBuilder builder)
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+        var services = builder.Services;
+
+        builder.AddApiLogging();
+
+        services.AddScoped<CorrelationContext>();
+        services.AddScoped<ICorrelationContext>(sp => sp.GetRequiredService<CorrelationContext>());
+
+        // Controllers: validation before the action, envelope after it, strict UTC timestamps (API-04, API-05, R5).
+        services
+            .AddControllers(options =>
+            {
+                options.Filters.Add<ValidationActionFilter>();
+                options.Filters.Add<EnvelopeResultFilter>();
+                options.ModelBinderProviders.Insert(0, new StrictDateTimeOffsetModelBinderProvider());
+            })
+            .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new StrictUtcDateTimeOffsetConverter()))
+            .ConfigureApiBehaviorOptions(options => options.InvalidModelStateResponseFactory = ModelBindingProblemFactory.Create);
+        services.AddValidatorsFromAssembly(typeof(DependencyInjection).Assembly, includeInternalTypes: true);
+
+        // URL-segment versioning: /api/v1/... (API-02).
+        services
+            .AddApiVersioning(options =>
+            {
+                options.DefaultApiVersion = new ApiVersion(1, 0);
+                options.ReportApiVersions = true;
+                options.ApiVersionReader = new UrlSegmentApiVersionReader();
+            })
+            .AddMvc()
+            .AddApiExplorer(options =>
+            {
+                options.GroupNameFormat = "'v'VVV";
+                options.SubstituteApiVersionInUrl = true;
+            });
+
+        // Errors: one ProblemDetails format, one handler, logged once (API-06, API-07).
+        services.AddApiProblemDetails();
+        services.AddExceptionHandler<GlobalExceptionHandler>();
+        services.Configure<ExceptionHandlerOptions>(options =>
+            options.SuppressDiagnosticsCallback = context => context.ExceptionHandledBy == ExceptionHandledType.ExceptionHandlerService);
+
+        services.AddApiDocs();
+        services.AddApiOpenTelemetry();
+
+        // Health endpoints; the checks themselves are registered by Infrastructure (OBS-04).
+        services.AddOptions<HealthChecksOptions>().BindConfiguration(HealthChecksOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<IPostConfigureOptions<HealthChecksOptions>, HealthChecksOptionsSetup>();
+        services.AddSingleton<IValidateOptions<HealthChecksOptions>, HealthChecksOptionsValidator>();
+        services.AddHealthChecks();
+
+        // Request limits (API-13, clarification Q5).
+        services.AddOptions<RequestLimitsOptions>()
+            .BindConfiguration(RequestLimitsOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddOptions<KestrelServerOptions>()
+            .Configure<IOptions<RequestLimitsOptions>>((kestrel, limits) =>
+                kestrel.Limits.MaxRequestBodySize = limits.Value.MaxRequestBodySizeBytes);
+        services.AddRequestTimeouts();
+        services.AddOptions<RequestTimeoutOptions>()
+            .Configure<IOptions<RequestLimitsOptions>>((timeouts, limits) => timeouts.DefaultPolicy = new RequestTimeoutPolicy
+            {
+                Timeout = TimeSpan.FromSeconds(limits.Value.TimeoutSeconds),
+                TimeoutStatusCode = StatusCodes.Status504GatewayTimeout,
+            });
+
+        // Transport security (API-13, research R15).
+        services.AddOptions<ForwardedHeadersSettings>().BindConfiguration(ForwardedHeadersSettings.SectionName);
+        services.AddOptions<HttpsRedirectionSettings>()
+            .BindConfiguration(HttpsRedirectionSettings.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
+        services.AddOptions<HttpsRedirectionOptions>()
+            .Configure<IOptions<HttpsRedirectionSettings>>((redirect, settings) =>
+            {
+                if (settings.Value.HttpsPort is { } port)
+                {
+                    redirect.HttpsPort = port;
+                }
+            });
+        services.Configure<ForwardedHeadersOptions>(options =>
+        {
+            // The container only receives traffic from the TLS-terminating proxy in front of it.
+            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+            options.KnownIPNetworks.Clear();
+            options.KnownProxies.Clear();
+        });
+
+        // Outbound calls carry the correlation ID (FR-008).
+        services.AddTransient<CorrelationIdDelegatingHandler>();
+        services.ConfigureHttpClientDefaults(client => client.AddHttpMessageHandler<CorrelationIdDelegatingHandler>());
+
+        // Graceful shutdown (OBS-06).
+        services.Configure<HostOptions>(options => options.ShutdownTimeout = TimeSpan.FromSeconds(30));
+
+        return builder;
+    }
+
+    public static WebApplication UseApi(this WebApplication app)
+    {
+        ArgumentNullException.ThrowIfNull(app);
+
+        // Order: plan.md "Key design notes → Request flow".
+        app.UseMiddleware<CorrelationIdMiddleware>();
+        app.UseMiddleware<SecurityHeadersMiddleware>();
+        if (app.Services.GetRequiredService<IOptions<ForwardedHeadersSettings>>().Value.Enabled)
+        {
+            app.UseForwardedHeaders();
+        }
+
+        app.UseApiRequestLogging();
+        app.UseMiddleware<ErrorResponseLoggingMiddleware>();
+        app.UseExceptionHandler();
+        app.UseStatusCodePages();
+        if (!app.Environment.IsDevelopment())
+        {
+            app.UseHsts();
+            app.UseHttpsRedirection();
+        }
+
+        app.UseApiDocs();
+        app.UseRouting();
+        app.UseMiddleware<RequestBodyLimitMiddleware>();
+        app.UseRequestTimeouts();
+
+        // Feature 002: app.UseAuthentication(); app.UseAuthorization();
+        app.MapHealthChecks("/health/live", new HealthCheckOptions
+        {
+            Predicate = _ => false,
+            ResponseWriter = HealthResponseWriters.WriteAsync,
+        });
+        app.MapHealthChecks("/health/ready", new HealthCheckOptions
+        {
+            Predicate = registration => registration.Tags.Contains(ReadyTag),
+            ResponseWriter = HealthResponseWriters.WriteAsync,
+        });
+        app.MapControllers();
+
+        return app;
+    }
+}
