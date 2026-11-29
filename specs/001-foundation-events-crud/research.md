@@ -244,7 +244,11 @@ introduces an alternative to an Effective Answer.
 ## R15. Security headers and request limits (`API-13`, FR-019, clarification Q5)
 
 - **Decision**: Outside Development, `UseHsts()` + `UseHttpsRedirection()`. In containers behind a
-  TLS-terminating proxy, `ForwardedHeaders` is enabled from settings. A small
+  TLS-terminating proxy, `ForwardedHeaders` is enabled from settings. It reads only
+  `X-Forwarded-For` and `X-Forwarded-Proto` (not `X-Forwarded-Host`), and trusts only the proxies
+  in `ForwardedHeaders:KnownNetworks`, which startup validation requires when forwarding is on, so
+  a caller that reaches the container directly can't choose the client address that decides who
+  sees detailed health output, or the scheme and host used in redirects and `Location`. A small
   `SecurityHeadersMiddleware` sets `X-Content-Type-Options: nosniff` on every response, and
   `Cache-Control: no-store` on every `/api/*` response (organizer data). A
   `RequestBodyLimitMiddleware` enforces `RequestLimits:MaxRequestBodySizeBytes` (default 1 048 576):

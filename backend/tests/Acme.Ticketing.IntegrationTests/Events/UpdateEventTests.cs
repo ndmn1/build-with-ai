@@ -75,6 +75,29 @@ public sealed class UpdateEventTests(ApiFactory factory) : IntegrationTestBase(f
     }
 
     [Fact]
+    public async Task An_update_with_unchanged_values_still_increments_the_version_and_a_resend_conflicts()
+    {
+        var created = await CreateEventAsync();
+        var id = created["id"]!.GetValue<Guid>();
+        var unchanged = UnchangedBody(created, version: 1);
+
+        var response = await PutAsync(id, unchanged);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var data = (await ReadJsonAsync(response))["data"]!;
+        data["version"]!.GetValue<long>().ShouldBe(2);
+        data["title"]!.GetValue<string>().ShouldBe(created["title"]!.GetValue<string>());
+        DateTimeOffset.Parse(data["updatedAt"]!.GetValue<string>()).ShouldBeGreaterThan(DateTimeOffset.Parse(created["updatedAt"]!.GetValue<string>()));
+        var before = await TestData.ReadEventAsync(Factory.ConnectionString, id);
+        before!.Version.ShouldBe(2);
+
+        var resent = await PutAsync(id, unchanged);
+
+        await ShouldBeConflictAsync(resent);
+        (await TestData.ReadEventAsync(Factory.ConnectionString, id)).ShouldBe(before);
+    }
+
+    [Fact]
     public async Task A_missing_version_returns_400_naming_version()
     {
         var id = (await CreateEventAsync())["id"]!.GetValue<Guid>();
@@ -146,6 +169,16 @@ public sealed class UpdateEventTests(ApiFactory factory) : IntegrationTestBase(f
 
     private static object Body(string title, long version) =>
         new { title, description = "Updated", startsAt = NewStart, endsAt = NewStart.AddHours(3), version };
+
+    /// <summary>A PUT body that repeats the stored values exactly, as returned by the API.</summary>
+    internal static object UnchangedBody(JsonNode stored, long version) => new
+    {
+        title = stored["title"]!.GetValue<string>(),
+        description = stored["description"]?.GetValue<string>(),
+        startsAt = stored["startsAt"]!.GetValue<string>(),
+        endsAt = stored["endsAt"]!.GetValue<string>(),
+        version,
+    };
 
     internal static async Task ShouldBeConflictAsync(HttpResponseMessage response)
     {

@@ -143,6 +143,7 @@ service with a message that names the key. Environment variables use `__` as the
 | `OpenTelemetry:ServiceName` | `acme-ticketing-api` | non-empty | no |
 | `HealthChecks:InternalNetworks` | `127.0.0.1/32`, `::1/128` | valid CIDR | no |
 | `ForwardedHeaders:Enabled` | `false` | — | no |
+| `ForwardedHeaders:KnownNetworks` | — | valid CIDR; required when `ForwardedHeaders:Enabled` is `true` (only these proxies may set the client address and scheme) | no |
 | `HttpsRedirection:HttpsPort` | — | 1 – 65 535 | no |
 | `Logging:Masking:PropertyNames` | Password, Secret, Token, Authorization, Cookie, Email, Phone, CardNumber | — | no |
 | `Serilog:*` | set in code | overrides allowed | no |

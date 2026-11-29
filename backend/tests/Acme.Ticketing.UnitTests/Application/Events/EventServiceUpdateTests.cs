@@ -49,6 +49,24 @@ public sealed class EventServiceUpdateTests : EventServiceTestBase
         response.Id.ShouldBe(existing.Id);
     }
 
+    [Fact]
+    public async Task An_update_with_unchanged_values_still_marks_the_event_modified_before_saving()
+    {
+        var existing = NewEvent();
+        Repository.GetByIdAsync(existing.Id, Token).Returns(existing);
+        var command = new UpdateEventCommand(
+            existing.Id, existing.Title, existing.Description, existing.StartsAt, existing.EndsAt, existing.Version);
+
+        await Service.UpdateAsync(command, Token);
+
+        Received.InOrder(() =>
+        {
+            Repository.Update(existing);
+            Repository.SetOriginalVersion(existing, command.Version);
+            UnitOfWork.SaveChangesAsync(Token);
+        });
+    }
+
     private static UpdateEventCommand Command(Guid id, long version) =>
         new(id, "Spring Jazz Night", null, Now.AddDays(40), Now.AddDays(40).AddHours(2), version);
 }

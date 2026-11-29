@@ -90,7 +90,8 @@ public static class DependencyInjection
             });
 
         // Transport security (API-13, research R15).
-        services.AddOptions<ForwardedHeadersSettings>().BindConfiguration(ForwardedHeadersSettings.SectionName);
+        services.AddOptions<ForwardedHeadersSettings>().BindConfiguration(ForwardedHeadersSettings.SectionName).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<ForwardedHeadersSettings>, ForwardedHeadersSettingsValidator>();
         services.AddOptions<HttpsRedirectionSettings>()
             .BindConfiguration(HttpsRedirectionSettings.SectionName)
             .ValidateDataAnnotations()
@@ -103,13 +104,19 @@ public static class DependencyInjection
                     redirect.HttpsPort = port;
                 }
             });
-        services.Configure<ForwardedHeadersOptions>(options =>
-        {
-            // The container only receives traffic from the TLS-terminating proxy in front of it.
-            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-            options.KnownIPNetworks.Clear();
-            options.KnownProxies.Clear();
-        });
+        services.AddOptions<ForwardedHeadersOptions>()
+            .Configure<IOptions<ForwardedHeadersSettings>>((options, settings) =>
+            {
+                // Original scheme and client address only, and only from the configured proxies: the host
+                // header is not forwarded, and a direct caller can't spoof the address or scheme.
+                options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+                options.KnownIPNetworks.Clear();
+                options.KnownProxies.Clear();
+                foreach (var network in settings.Value.KnownNetworks)
+                {
+                    options.KnownIPNetworks.Add(System.Net.IPNetwork.Parse(network));
+                }
+            });
 
         // Outbound calls carry the correlation ID (FR-008).
         services.AddTransient<CorrelationIdDelegatingHandler>();

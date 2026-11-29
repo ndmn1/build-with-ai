@@ -110,7 +110,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | API-10 Idempotency | Pending | — | Feature 004 |
 | API-11 Rate limiting | Pending | — | Feature 002 |
 | API-12 CORS | Pending | — | Feature 002 |
-| API-13 HTTPS, headers, limits | Pass | `SecurityHeadersMiddleware.cs`, `RequestBodyLimitMiddleware.cs`, request timeouts and HSTS/HTTPS in `UseApi`, `Options/RequestLimitsOptions.cs` | `SecurityHeadersTests`, `ErrorFormatTests` (413 + endpoint override, 504) |
+| API-13 HTTPS, headers, limits | Pass | `SecurityHeadersMiddleware.cs`, `RequestBodyLimitMiddleware.cs`, request timeouts and HSTS/HTTPS in `UseApi`, forwarded headers from trusted proxies only (`Options/TransportSecurityOptions.cs`), `Options/RequestLimitsOptions.cs` | `SecurityHeadersTests`, `ForwardedHeadersTests`, `ErrorFormatTests` (413 + endpoint override, 504) |
 | API-14 RESTful resource design | Pass | `/api/v1/events`, `/api/v1/events/{id}` | `EventsOpenApiTests` |
 | API-15 HTTP methods and status codes | Pass | `EventsController.cs` (201 + `Location`, 200, 204), routing 405 + `Allow` | `CreateEventTests`, `DeleteEventTests`, `ErrorFormatTests.Wrong_method_405_with_allow_header` |
 
@@ -133,7 +133,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | DAT-01 Persistence base operations | Pass | `Application/Abstractions/IRepository.cs`, `IUnitOfWork.cs`, `Infrastructure/Persistence/Repositories/*` | `EventService*Tests`, Events integration tests |
 | DAT-02 Provider-neutral configuration | Pass | `DatabaseProviderExtensions.cs`, `Options/DatabaseOptions.cs`; Npgsql only in Infrastructure | `LayerDependencyTests.Npgsql_is_referenced_only_from_infrastructure`, `StartupValidationTests` (unsupported provider) |
 | DAT-03 Migrations | Pass | `Persistence/Migrations/*InitialCreate*`, `DatabaseInitializerHostedService.cs` (dev only), migration bundle in CI | `MigrationTests`, `StartupValidationTests` (Production refuses auto-migrate) |
-| DAT-04 Entity base conventions | Pass | `Domain/Common/Entity.cs`, `AuditVersionInterceptor.cs`, `SoftDeleteInterceptor.cs` | `EntityTests`, `UpdateEventTests`, `UpdateConcurrencyTests`, `DeleteEventTests` |
+| DAT-04 Entity base conventions | Pass | `Domain/Common/Entity.cs`, `AuditVersionInterceptor.cs`, `SoftDeleteInterceptor.cs` | `EntityTests`, `EventServiceUpdateTests`, `UpdateEventTests`, `UpdateConcurrencyTests` (changed and unchanged values), `DeleteEventTests` |
 | DAT-05 Database constraints | Pass | `EventConfiguration.cs` (PK, check constraint, lengths, indexes), `UnitOfWork.cs` (violation → 409) | `MigrationTests` |
 | DAT-06 Development seed data | Pass | `Persistence/Seeding/DevDataSeeder.cs` | `DevDataSeederTests` |
 
@@ -152,7 +152,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | OBS-01 Logging service interface | Pass | `ILogger<T>` with source-generated `[LoggerMessage]` methods; Serilog configured once in `Observability/LoggingSetup.cs` | `LoggingTests` |
 | OBS-02 Correlation ID in every log | Pass | `Middleware/CorrelationIdMiddleware.cs`, `CorrelationIdDelegatingHandler.cs` | `CorrelationIdTests`, `ErrorFormatTests` |
 | OBS-03 Structured JSON logs | Pass | `LoggingSetup.cs` (JSON template outside Development, enrichers, framework noise at Warning) | `LoggingTests`; sample line in `README.md` |
-| OBS-04 Health checks | Pass | `/health/live`, `/health/ready` in `UseApi`, DB check in `Infrastructure/DependencyInjection.cs`, `HealthResponseWriters.cs` | `HealthCheckTests`, `DatabaseOutageTests` (503 within 10 s, recovery without restart) |
+| OBS-04 Health checks | Pass | `/health/live`, `/health/ready` in `UseApi`, DB check in `Infrastructure/DependencyInjection.cs`, `HealthResponseWriters.cs` | `HealthCheckTests`, `ForwardedHeadersTests` (a spoofed `X-Forwarded-For` doesn't unlock details), `DatabaseOutageTests` (503 within 10 s, recovery without restart) |
 | OBS-05 Tracing and metrics | Pass | `Observability/OpenTelemetrySetup.cs`, Npgsql tracing in `Infrastructure/DependencyInjection.cs`, `docker-compose.yml` `tracing` profile | `TracingTests` |
 | OBS-06 Graceful shutdown and cancellation | Pass | `HostOptions.ShutdownTimeout` = 30 s in `AddApi`, `CA2016` = error in `.editorconfig`, `CancellationToken` on every I/O member | Negative check (`CA2016`) |
 

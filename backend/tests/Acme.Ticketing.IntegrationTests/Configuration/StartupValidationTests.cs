@@ -19,6 +19,8 @@ public sealed class StartupValidationTests
     [InlineData("HealthChecks:InternalNetworks:0", "10.0.0.0/33", "HealthChecks:InternalNetworks")]
     [InlineData("HttpsRedirection:HttpsPort", "0", "HttpsRedirection:HttpsPort")]
     [InlineData("HttpsRedirection:HttpsPort", "65536", "HttpsRedirection:HttpsPort")]
+    [InlineData("ForwardedHeaders:KnownNetworks:0", "10.0.0.0/33", "ForwardedHeaders:KnownNetworks")]
+    [InlineData("ForwardedHeaders:Enabled", "true", "ForwardedHeaders:KnownNetworks")]
     public void Startup_fails_naming_the_invalid_setting(string key, string value, string expectedKeyInMessage)
     {
         var failure = StartupFailure(new ApiFactoryOptions

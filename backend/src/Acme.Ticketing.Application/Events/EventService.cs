@@ -44,9 +44,11 @@ public sealed class EventService(IEventRepository events, IUnitOfWork unitOfWork
     }
 
     /// <summary>
-    /// Load → compare the version (mismatch → conflict) → domain update → use the caller's version as the
-    /// concurrency token's original value → save. A concurrent writer that saved first makes the save
-    /// fail, which the unit of work turns into a conflict too (research R7, DAT-04).
+    /// Load → compare the version (mismatch → conflict) → domain update → mark modified → use the caller's
+    /// version as the concurrency token's original value → save. A concurrent writer that saved first makes
+    /// the save fail, which the unit of work turns into a conflict too (research R7, DAT-04). The entity is
+    /// marked modified even when the submitted values equal the stored ones, so every successful update
+    /// increments the version, refreshes the update stamp and runs the versioned UPDATE (FR-027).
     /// </summary>
     public async Task<EventResponse> UpdateAsync(UpdateEventCommand command, CancellationToken cancellationToken)
     {
@@ -59,6 +61,7 @@ public sealed class EventService(IEventRepository events, IUnitOfWork unitOfWork
         }
 
         existing.Update(command.Title, command.Description, command.StartsAt, command.EndsAt, clock.GetUtcNow());
+        events.Update(existing);
         events.SetOriginalVersion(existing, command.Version);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return existing.ToResponse();
