@@ -1,15 +1,24 @@
 # Weekly dependency updates (SEC-08).
+#
+# Patch and minor updates (including security fixes) are proposed automatically. Major upgrades of the
+# runtime stack are ignored here because they are decisions recorded in configuration.md, not routine
+# updates: the backend targets .NET 10 LTS (L01, L02), so every 11.x Microsoft/EF Core/Npgsql/Serilog
+# package belongs to the .NET 11 (STS) line, and the database is PostgreSQL 18. To take a major
+# upgrade, change the Effective Answer first, then bump the versions in one reviewed change.
 version: 2
 updates:
   - package-ecosystem: nuget
-    directory: "/backend"
+    directory: "/backend"           # Directory.Packages.props, lock files and .config/dotnet-tools.json
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
       microsoft:
-        patterns: ["Microsoft.*", "System.*"]
+        patterns: ["Microsoft.*", "System.*", "dotnet-ef"]
       opentelemetry:
-        patterns: ["OpenTelemetry*", "Npgsql.OpenTelemetry"]
+        patterns: ["OpenTelemetry*", "Npgsql*"]
       testing:
         patterns: ["xunit*", "NSubstitute", "Shouldly", "coverlet.*", "Testcontainers*", "Respawn", "TngTech.*"]
 
@@ -19,11 +28,18 @@ updates:
       interval: weekly
 
   - package-ecosystem: docker
-    directory: "/backend"
+    directory: "/backend"           # SDK and chiseled runtime images in the Dockerfile
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: docker-compose
     directory: "/"
     schedule:
       interval: weekly
+    ignore:
+      # The database major version is a decision (PostgreSQL 18), and a new major can't open existing data volumes.
+      - dependency-name: "postgres"
+        update-types: ["version-update:semver-major"]
