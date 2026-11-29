@@ -5,19 +5,17 @@ whose `Applies?` is **Yes** (54 items), as required by `OPS-04`. Each feature up
 items pass their "How to verify" step.
 
 - **Last updated**: 2026-11-29, feature [001-foundation-events-crud](../specs/001-foundation-events-crud/spec.md)
-- **Commit evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4. The GitHub Actions
-  pipeline has not run yet (nothing has been pushed); items whose proof is a CI run are marked
-  **Pass (local)** until the first pipeline run confirms them.
+- **Evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4, and the GitHub Actions
+  `ci` workflow: run on `main` at `8ae15eb` with `build-test`, `security` and `image` all successful.
 
-Status values: **Pass** (verified), **Pass (local)** (verified locally; CI run pending), **Partial**
-(the 001 part is verified; the rest is scheduled), **Pending** (scheduled in a later feature).
+Status values: **Pass** (verified), **Partial** (the 001 part is verified; the rest is scheduled),
+**Pending** (scheduled in a later feature).
 
 ## Summary
 
 | Status | Count | Items |
 |---|---|---|
-| Pass | 34 | CB-01–05, CB-08, API-01–09, API-13–15, SEC-05, DAT-01–06, OBS-01–06, TST-01, TST-05, DEL-01 |
-| Pass (local) | 5 | CB-06, CB-07, SEC-08, TST-02, DEL-02 |
+| Pass | 39 | CB-01–08, API-01–09, API-13–15, SEC-05, SEC-08, DAT-01–06, OBS-01–06, TST-01, TST-02, TST-05, DEL-01, DEL-02 |
 | Partial | 4 | SEC-06, TST-03, DEL-05, OPS-04 |
 | Pending | 11 | API-10, API-11, API-12, SEC-01, SEC-02, SEC-04, SEC-07, INT-01, INT-03, INT-08, TST-04 (+ the 401/403/422/429 shapes of API-06) |
 
@@ -41,31 +39,43 @@ and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
 | `dotnet ef migrations bundle` | Pass |
 | `docker build` | Pass, 198 MB; `docker inspect` user = `app` (non-root) |
 | Container smoke run (`ASPNETCORE_ENVIRONMENT=Staging`) | `/health/live` 200; 404 ProblemDetails with `traceId`, `correlationId`, `nosniff`, `no-store`; JSON log lines with all required fields |
-| gitleaks v8.30.1 over full history | 17 commits scanned, no leaks |
+| gitleaks v8.30.1 over full history | 17 commits scanned locally, no leaks |
+| GitHub Actions `ci` on `main` (`8ae15eb`) | `build-test` success (format, 0-warning build, tests, coverage gate, pending-model check, bundle), `security` success, `image` success |
 
 ### Negative checks (SC-010, T111)
 
-Each was applied to the working tree, checked, and reverted. The second half of each check ("no image
-is built") needs a CI run on a scratch branch, which has not been done yet.
+Each local check was applied to the working tree, checked, and reverted. The fake-secret check ran in
+CI on the scratch branch `scratch/negative-checks` (commit `f489ded`), which was deleted afterwards.
+That run shows the gate: `security` failed, `build-test` passed and `image` was **skipped**, because
+`image` needs both jobs to succeed. The same `needs: [build-test, security]` rule skips the image for
+every failing check below.
 
-| Item | Change | Expected step | Local result |
+| Item | Change | Expected step | Result |
 |---|---|---|---|
 | `TST-05` / SC-008 | Domain references EF Core (`typeof(DbContext)`) | architecture tests fail | **Fails as expected**: 2 of 7 tests fail |
 | `CB-06` | mis-indent `EventMapper.cs` | format check fails | **Fails as expected**: `WHITESPACE` error, exit 2 |
 | `CB-07` | unused variable in `EventService` | build fails | **Fails as expected**: `CS0219`, `IDE0059` |
 | `OBS-06` | drop `cancellationToken` in `Repository.GetByIdAsync` | build fails | **Fails as expected**: `CA2016` |
 | `SEC-08` | reference `System.Text.Json` 8.0.4 (High CVE) | security job fails | **Fails as expected**: restore error `NU1903` |
-| `SEC-08` | commit a fake secret | gitleaks fails | Not run locally (needs a commit with a fake secret on a scratch branch) |
+| `SEC-08` | commit a fake secret (AWS-style key) | gitleaks fails | **Fails as expected in CI**: rule `aws-access-token`, "leaks found: 1", exit code 1; `image` skipped |
 | `TST-02` | break one unit test assertion | test step fails | **Fails as expected**: 1 of 50 fails |
 
 ### Quickstart walkthrough (T112)
 
-Not run by hand. The fresh-clone run (§1–§6, SC-001's 15-minute target) needs a local `.env` with a
-database password and `docker compose up`; those steps were not executed in this session. The same
-behaviour is covered by automated tests against a real PostgreSQL container: health and readiness
-outage/recovery (§1, §3), fail-fast settings (§2), every CRUD row (§4), errors and correlation (§5) and
-tracing with an in-memory exporter (§6). The container smoke run above covers startup, headers and
-JSON logs.
+Run by hand by the developer on 2026-11-29 from a fresh clone, following the README; every check was
+reported as expected:
+
+| Step | Result |
+|---|---|
+| §1 Fresh clone to ready | Only `postgres` started; `/health/live` and `/health/ready` 200; Swagger lists v1 with 5 event operations |
+| §2 Fail-fast settings | Startup stops with a message naming `Database:ConnectionString` |
+| §3 Readiness follows the database | `/health/ready` 503 after stopping PostgreSQL and 200 after starting it, without restarting the service; `/health/live` stayed 200 |
+| §4 Events walk-through | Every request in `Acme.Ticketing.Api.http` returned the expected result; the soft-deleted row is still in the database |
+| §5 Errors and correlation | As expected; Staging log lines are JSON with all required fields |
+| §6 Trace export | Aspire dashboard shows the HTTP span with a child PostgreSQL span |
+
+**Not recorded**: the clone-to-ready time (SC-001, target under 15 minutes) and the exact §3 times
+(target within 10 s). The automated `DatabaseOutageTests` check the 10 s target on every CI run.
 
 ## Item status
 
@@ -80,8 +90,8 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | CB-03 Dependency registration | Pass | `*/DependencyInjection.cs` (one per layer), `src/Acme.Ticketing.Api/Program.cs` | `CompositionRootTests` |
 | CB-04 Typed, validated configuration | Pass | `Infrastructure/Options/*`, `Api/Options/*`, `ValidateOnStart` in the composition roots | `StartupValidationTests` (16 cases) |
 | CB-05 Secrets outside source (local) | Pass | user secrets (`UserSecretsId`), `.env.example`, `.gitignore`, `appsettings*.json` without secrets | gitleaks scan; `appsettings.json` review |
-| CB-06 Code format | Pass (local) | `.editorconfig`, `.gitattributes`, CI `dotnet format --verify-no-changes` | Negative check above |
-| CB-07 Lint check | Pass (local) | `Directory.Build.props` (nullable, `latest-recommended`, warnings as errors, code style in build) | Negative check above |
+| CB-06 Code format | Pass | `.editorconfig`, `.gitattributes`, CI `dotnet format --verify-no-changes` | CI run on `main`; negative check above |
+| CB-07 Lint check | Pass | `Directory.Build.props` (nullable, `latest-recommended`, warnings as errors, code style in build) | CI run on `main`; negative check above |
 | CB-08 Central package management | Pass | `Directory.Packages.props`, `packages.lock.json` files, `--locked-mode` in CI and Dockerfile | Locked restore |
 
 ### API
@@ -114,7 +124,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | SEC-05 Masking in logs | Pass | `Observability/SensitiveDataMasking.cs`, `Options/LoggingMaskOptions.cs`; no body logging | `LoggingTests` |
 | SEC-06 Tenant isolation | Partial | `TenantId`, named filter `Tenant` in `TicketingDbContext.cs`, `TenantStampingInterceptor.cs`, `ConfiguredTenantContext.cs` | `GetEventTests`, `ListEventsTests`, `UpdateEventTests`, `DeleteEventTests` (foreign rows → 404, never counted). Remaining: tenant from a validated token claim, feature 002 |
 | SEC-07 Audit trail | Pending | Audit fields on every entity now (`CreatedBy`, `UpdatedBy`, `DeletedBy`) | Append-only audit rows: feature 002 |
-| SEC-08 Dependency and secret scanning | Pass (local) | `NuGetAudit*` in `Directory.Build.props`, `security` job in `.github/workflows/ci.yml`, `.github/dependabot.yml` | Negative check (`NU1903`), gitleaks scan |
+| SEC-08 Dependency and secret scanning | Pass | `NuGetAudit*` in `Directory.Build.props`, `security` job in `.github/workflows/ci.yml`, `.github/dependabot.yml` | CI `security` job; negative checks (`NU1903` locally, gitleaks fake secret in CI) |
 
 ### Data
 
@@ -151,7 +161,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
 | TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 50 tests |
-| TST-02 Coverage report | Pass (local) | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 87.4 %; negative check |
+| TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 87.4 %; CI coverage gate passed; negative check |
 | TST-03 Integration tests | Partial | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn, `ApiFactory`) | 131 tests. Remaining: authentication cases, feature 002 |
 | TST-04 Authorization tests | Pending | — | Feature 002 |
 | TST-05 Architecture tests | Pass | `tests/Acme.Ticketing.ArchitectureTests` (ArchUnitNET, `Program.cs` rule) | 7 tests; negative check |
@@ -161,6 +171,6 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
 | DEL-01 Local development environment | Pass | `docker-compose.yml` (PostgreSQL only by default), `.env.example`, `README.md` | `docker compose` config; quickstart walkthrough not yet run by hand (see above) |
-| DEL-02 Docker image after a successful build | Pass (local) | `Dockerfile` (chiseled, digest-pinned, non-root), `image` job `needs: [build-test, security]` | Local build and `docker inspect`; container smoke run |
+| DEL-02 Docker image after a successful build | Pass | `Dockerfile` (chiseled, digest-pinned, non-root), `image` job `needs: [build-test, security]` | CI `image` job (runs only after `build-test` and `security`); local `docker inspect`; container smoke run |
 | DEL-05 README and architecture docs | Partial | `README.md`, `docs/architecture.md`, `docs/adr/0001`–`0010` | Remaining: completed in feature 007 |
 | OPS-04 Compliance report | Partial | This file | Kept current by every feature |
