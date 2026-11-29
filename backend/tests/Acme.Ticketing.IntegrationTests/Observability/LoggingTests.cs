@@ -1,0 +1,119 @@
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Acme.Ticketing.IntegrationTests.Infrastructure;
+
+namespace Acme.Ticketing.IntegrationTests.Observability;
+
+/// <summary>
+/// US6-5, OBS-01, OBS-03, SEC-05: outside Development every console line is JSON with the required
+/// fields; sensitive values are masked; bodies are never logged; framework noise is suppressed.
+/// </summary>
+public sealed class LoggingTests : IAsyncLifetime
+{
+    private const string BodyMarker = "BODY-MARKER-9f2c";
+
+    private readonly StringWriter _console = new();
+    private TextWriter _originalOut = null!;
+    private ApiFactory _factory = null!;
+    private List<JsonNode> _lines = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        _originalOut = Console.Out;
+        Console.SetOut(TextWriter.Synchronized(_console));
+
+        _factory = new ApiFactory(new ApiFactoryOptions { Environment = "Staging" });
+        using var client = _factory.CreateClient();
+        await _factory.ResetDatabaseAsync();
+
+        using (var request = new HttpRequestMessage(HttpMethod.Get, "/api/test/log-sensitive"))
+        {
+            request.Headers.Add("X-Correlation-ID", "logging-test-1");
+            (await client.SendAsync(request)).EnsureSuccessStatusCode();
+        }
+
+        var start = DateTimeOffset.UtcNow.AddDays(3);
+        (await client.PostAsJsonAsync("/api/v1/events", new { title = BodyMarker, description = BodyMarker, startsAt = start, endsAt = start.AddHours(1) }))
+            .EnsureSuccessStatusCode();
+        await client.GetAsync($"/api/v1/events/{Guid.CreateVersion7()}");
+
+        await _factory.Logs.WaitForAsync(events => events.Count(e => e.MessageTemplate.Text.StartsWith("HTTP", StringComparison.Ordinal)) >= 3);
+        Console.Out.Flush();
+        _lines = [.. _console.ToString()
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(line => JsonNode.Parse(line)!)];
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Console.SetOut(_originalOut);
+        await _factory.DisposeAsync();
+    }
+
+    [Fact]
+    public void Every_line_is_json_with_timestamp_level_and_message()
+    {
+        _lines.ShouldNotBeEmpty();
+        foreach (var line in _lines)
+        {
+            line["@t"].ShouldNotBeNull(line.ToJsonString());
+            line["@l"].ShouldNotBeNull(line.ToJsonString());
+            line["@m"].ShouldNotBeNull(line.ToJsonString());
+            line["Environment"]!.GetValue<string>().ShouldBe("Staging");
+            line["Version"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
+        }
+    }
+
+    [Fact]
+    public void Request_lines_carry_correlation_trace_and_user()
+    {
+        var requestLines = _lines.Where(l => l["RequestPath"] is not null).ToList();
+
+        requestLines.ShouldNotBeEmpty();
+        foreach (var line in requestLines)
+        {
+            line["CorrelationId"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace(line.ToJsonString());
+            line["TraceId"]!.GetValue<string>().ShouldMatch("^[0-9a-f]{32}$");
+            line["UserId"]!.GetValue<string>().ShouldBe("system");
+        }
+
+        requestLines.ShouldContain(l => l["CorrelationId"]!.GetValue<string>() == "logging-test-1");
+        requestLines.ShouldContain(l => l["@l"]!.GetValue<string>() == "Warning");
+    }
+
+    [Fact]
+    public void Sensitive_values_are_masked_at_the_top_level_and_inside_objects()
+    {
+        var signIn = _lines.Single(l => l["@m"]!.GetValue<string>().StartsWith("Sign-in by", StringComparison.Ordinal));
+
+        signIn["Email"]!.GetValue<string>().ShouldBe("***");
+        signIn["Password"]!.GetValue<string>().ShouldBe("***");
+        var attempt = signIn["Attempt"]!;
+        attempt["UserName"]!.GetValue<string>().ShouldBe("ann");
+        attempt["Password"]!.GetValue<string>().ShouldBe("***");
+        attempt["AccessToken"]!.GetValue<string>().ShouldBe("***");
+        attempt["Contact"]!["Email"]!.GetValue<string>().ShouldBe("***");
+        attempt["Contact"]!["Phone"]!.GetValue<string>().ShouldBe("***");
+        _console.ToString().ShouldNotContain("hunter2");
+        _console.ToString().ShouldNotContain("ann@example.com");
+        _console.ToString().ShouldNotContain("tok-123");
+    }
+
+    [Fact]
+    public void Request_and_response_bodies_are_never_logged()
+    {
+        _console.ToString().ShouldNotContain(BodyMarker);
+    }
+
+    [Fact]
+    public void Framework_information_events_are_suppressed()
+    {
+        var frameworkInfo = _lines.Where(l =>
+            l["SourceContext"]?.GetValue<string>() is { } source
+            && (source.StartsWith("Microsoft.", StringComparison.Ordinal) || source.StartsWith("System.", StringComparison.Ordinal))
+            && source != "Microsoft.Hosting.Lifetime"
+            && l["@l"]!.GetValue<string>() is "Information" or "Debug" or "Verbose").ToList();
+
+        frameworkInfo.ShouldBeEmpty(string.Join(Environment.NewLine, frameworkInfo.Select(l => l.ToJsonString())));
+    }
+}

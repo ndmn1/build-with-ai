@@ -14,6 +14,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using Npgsql;
+using OpenTelemetry.Trace;
 
 namespace Acme.Ticketing.Infrastructure;
 
@@ -75,6 +77,9 @@ public static class DependencyInjection
         services.AddScoped<DevDataSeeder>();
 
         services.AddHostedService<DatabaseInitializerHostedService>();
+
+        // Database spans come from the provider, so they are registered here, not in the Api (DAT-02, R14).
+        services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddNpgsql());
 
         // Readiness: can the database be reached? Provider-neutral EF Core check with a 5 s timeout (research R13).
         services.AddHealthChecks().AddDbContextCheck<TicketingDbContext>(DatabaseHealthCheckName, tags: [ReadyTag]);

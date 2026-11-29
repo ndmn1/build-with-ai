@@ -48,7 +48,13 @@ public static class LoggingSetup
         ArgumentNullException.ThrowIfNull(app);
 
         // One Information access line per request, whatever the outcome; errors are logged once elsewhere.
-        app.UseSerilogRequestLogging(options => options.GetLevel = (_, _, _) => LogEventLevel.Information);
+        // The host's logger, not the static Log.Logger, which this service leaves untouched.
+        var logger = app.Services.GetRequiredService<Serilog.ILogger>();
+        app.UseSerilogRequestLogging(options =>
+        {
+            options.Logger = logger;
+            options.GetLevel = (_, _, _) => LogEventLevel.Information;
+        });
         return app;
     }
 
@@ -63,6 +69,11 @@ public static class LoggingSetup
             .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
             .MinimumLevel.Override("Microsoft.Hosting.Lifetime", LogEventLevel.Information)
             .MinimumLevel.Override("System", LogEventLevel.Warning)
+
+            // These middlewares log the failures that ErrorResponseLoggingMiddleware already logs once,
+            // with the correlation ID (API-07): request timeouts (504) and the exception handler.
+            .MinimumLevel.Override("Microsoft.AspNetCore.Http.Timeouts", LogEventLevel.Error)
+            .MinimumLevel.Override("Microsoft.AspNetCore.Diagnostics.ExceptionHandlerMiddleware", LogEventLevel.Fatal)
             .ReadFrom.Configuration(configuration)
             .ReadFrom.Services(services)
             .Enrich.FromLogContext()
