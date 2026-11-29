@@ -39,5 +39,12 @@ public sealed class EventsController(IEventService events) : ControllerBase
     public async Task<IActionResult> Get(Guid id, CancellationToken cancellationToken) =>
         Ok(await events.GetAsync(id, cancellationToken));
 
+    /// <summary>Replaces an event. Send the <c>version</c> you last read; a stale version gets 409.</summary>
+    [HttpPut("{id:guid}")]
+    [Consumes("application/json")]
+    [ProducesResponseType<Envelope<EventResponse>>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> Update(Guid id, UpdateEventRequest request, CancellationToken cancellationToken) =>
+        Ok(await events.UpdateAsync(request.ToCommand(id), cancellationToken));
+
     private string RequestedVersion() => RouteData.Values["version"]?.ToString() ?? "1";
 }

@@ -12,6 +12,8 @@ public static partial class EventsApiMapper
 {
     public static partial CreateEventCommand ToCommand(this CreateEventRequest request);
 
+    public static partial UpdateEventCommand ToCommand(this UpdateEventRequest request, Guid id);
+
     /// <summary>Parses the <c>sort</c> value (<c>-</c> prefix = descending) into the allow-listed field.</summary>
     public static ListEventsQuery ToQuery(this ListEventsRequest request)
     {

@@ -49,6 +49,22 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable
         return created;
     }
 
+    /// <summary>
+    /// Replaces every editable field. The start may stay at its stored value even if that is now in the
+    /// past (the event already started); a different start may not be before <paramref name="now"/>.
+    /// Nothing changes if a rule is broken.
+    /// </summary>
+    public void Update(string title, string? description, DateTimeOffset startsAt, DateTimeOffset endsAt, DateTimeOffset now)
+    {
+        var start = UtcMicroseconds(startsAt);
+        if (start != StartsAt && start < UtcMicroseconds(now))
+        {
+            throw new DomainValidationException(Fields.StartsAt, "Start must not be moved into the past.");
+        }
+
+        Apply(title, description, start, endsAt);
+    }
+
     private void Apply(string title, string? description, DateTimeOffset startsAt, DateTimeOffset endsAt)
     {
         var trimmedTitle = title?.Trim();
