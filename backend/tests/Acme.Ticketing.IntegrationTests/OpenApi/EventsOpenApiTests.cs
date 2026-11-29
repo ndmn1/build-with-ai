@@ -6,7 +6,7 @@ namespace Acme.Ticketing.IntegrationTests.OpenApi;
 /// <summary>SC-011, API-08: the v1 document describes the five event operations with HTTP contract types only.</summary>
 public sealed class EventsOpenApiTests : IAsyncLifetime
 {
-    private static readonly string[] ErrorStatuses = ["400", "404", "405", "409", "413", "415", "500"];
+    private static readonly string[] ErrorStatuses = ["400", "404", "405", "409", "413", "415", "500", "504"];
 
     private JsonNode _document = null!;
 

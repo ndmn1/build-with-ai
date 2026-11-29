@@ -185,7 +185,7 @@ introduces an alternative to an Effective Answer.
   `Swashbuckle.AspNetCore` (SwaggerGen + SwaggerUI), one document per ApiExplorer group (`v1`),
   at `/swagger/v1/swagger.json`, and the UI at `/swagger` has a version drop-down. A `Bearer`
   security scheme is **defined but not applied** to operations (placeholder that 002 applies).
-  An operation filter adds ProblemDetails responses (400/404/405/409/413/415/500) to every
+  An operation filter adds ProblemDetails responses (400/404/405/409/413/415/500/504) to every
   operation. UI and document are mapped only when the environment is Development or
   `ApiDocs:Enabled=true` (`API-03`, FR-018).
 - **Rationale**: `API05` = OpenAPI + Swagger UI. Swashbuckle's ApiExplorer integration with

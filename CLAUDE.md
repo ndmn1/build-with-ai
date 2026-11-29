@@ -55,7 +55,7 @@ Build one feature at a time through the full cycle:
 `/speckit-constitution` (once, or to amend) → `/speckit-specify` → `/speckit-clarify` → `/speckit-plan` → `/speckit-checklist` (optional) → `/speckit-tasks` → `/speckit-analyze` → `/speckit-implement` → `/speckit-converge` (repeat implement and converge until converged)
 
 - `spec.md` describes what and why, with no tech stack. Technical choices belong in `plan.md` and come from the Effective Answers.
-- The user reviews each generated artifact before the next step. Commit after each step.
+- The user reviews each generated artifact before the next step. Commit once the work makes a meaningful commit; small follow-ups wait and go into the next one (see "Commit messages").
 - In a new session, `/next` ([.claude/skills/next/SKILL.md](.claude/skills/next/SKILL.md)) reports the current feature, its stage and the next command.
 
 Planned features:
@@ -100,6 +100,12 @@ docs: add speckit constitution
 - derive principles from phase 1 checklist items
 - mark phase 2 and 3 items as deferred
 ```
+
+Commit by size, not by step. A commit holds a meaningful unit of work: a new or revised artifact (`spec.md`, `plan.md`, `tasks.md`, the constitution), or implemented tasks with their code, tests, doc and compliance-report updates and their `[X]` ticks.
+
+- When a step only produces a small change, don't commit it yet: leave it uncommitted and include it in the next commit. Small changes include a converge run that appends one or two tasks, an implement run that fixes a line or a count and ticks a task, or a single table row.
+- Convergence tasks and the implement run that completes them go in one commit, with a message that names the task IDs.
+- Split a commit only when its parts are unrelated (for example a fix and an unrelated docs change).
 
 [.githooks/commit-msg](.githooks/commit-msg) enforces this format, and git trailers like `Co-Authored-By:` are allowed. After a fresh clone, enable it with `git config core.hooksPath .githooks`.
 

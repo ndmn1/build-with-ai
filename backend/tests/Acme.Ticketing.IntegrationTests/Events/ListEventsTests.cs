@@ -126,6 +126,38 @@ public sealed class ListEventsTests(ApiFactory factory) : IntegrationTestBase(fa
         Ids(repeat).ShouldBe(Ids(first));
     }
 
+    /// <summary>
+    /// US3-3: title filter, start range and sort applied together in one database query. Two matches share
+    /// a start, so the ID tie-break (always ascending) decides their order in both directions.
+    /// </summary>
+    [Theory]
+    [InlineData("startsAt", new[] { "Jazz Early", "Jazz Tie Y", "Jazz Tie X", "JAZZ Last" })]
+    [InlineData("-startsAt", new[] { "JAZZ Last", "Jazz Tie Y", "Jazz Tie X", "Jazz Early" })]
+    public async Task Title_filter_start_range_and_sort_combine_with_a_stable_tie_break(string sort, string[] expected)
+    {
+        var tieFirst = Guid.Parse("0193f1d2-0000-7000-8000-0000000000a1");
+        var tieSecond = Guid.Parse("0193f1d2-0000-7000-8000-0000000000a2");
+        await TestData.InsertEventAsync(Factory.ConnectionString, title: "Jazz Before", startsAt: BaseStart);
+        await TestData.InsertEventAsync(Factory.ConnectionString, title: "Jazz Early", startsAt: BaseStart.AddDays(1));
+        await TestData.InsertEventAsync(Factory.ConnectionString, title: "Jazz Tie X", startsAt: BaseStart.AddDays(2), id: tieSecond);
+        await TestData.InsertEventAsync(Factory.ConnectionString, title: "Jazz Tie Y", startsAt: BaseStart.AddDays(2), id: tieFirst);
+        await TestData.InsertEventAsync(Factory.ConnectionString, title: "Rock Inside", startsAt: BaseStart.AddDays(3));
+        await TestData.InsertEventAsync(Factory.ConnectionString, title: "JAZZ Last", startsAt: BaseStart.AddDays(4));
+        await TestData.InsertEventAsync(Factory.ConnectionString, title: "Jazz After", startsAt: BaseStart.AddDays(5));
+
+        var from = Uri.EscapeDataString(BaseStart.AddDays(1).ToString("O"));
+        var to = Uri.EscapeDataString(BaseStart.AddDays(4).ToOffset(TimeSpan.FromHours(7)).ToString("O"));
+        var url = $"/api/v1/events?title=jazz&startsFrom={from}&startsTo={to}&sort={sort}";
+
+        var (data, meta) = await ListAsync(url);
+        var (repeat, _) = await ListAsync(url);
+
+        Titles(data).ShouldBe(expected);
+        meta["totalCount"]!.GetValue<int>().ShouldBe(4);
+        meta["totalPages"]!.GetValue<int>().ShouldBe(1);
+        Ids(repeat).ShouldBe(Ids(data));
+    }
+
     [Fact]
     public async Task Deleted_and_other_organizers_events_are_neither_listed_nor_counted()
     {

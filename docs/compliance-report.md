@@ -32,7 +32,7 @@ and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
 | `dotnet build -c Release` | Pass, 0 warnings, 0 errors |
 | Unit tests | 55 passed |
 | Architecture tests | 7 passed |
-| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 140 passed |
+| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 142 passed |
 | Line coverage, Domain + Application (gate 80 %) | **88.1 %** (Application 89.1 %, Domain 86.4 %; 133 of 151 lines), branch 100 % |
 | SC-005 performance, 10 000 events, 200 requests each | list p95 **13.3 ms**, get-by-ID p95 **3.1 ms** (target < 1 s) |
 | SC-003 concurrency, 50 iterations of two parallel PUTs | exactly one 200 and one 409 every time; final version 2 |
@@ -102,13 +102,13 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | API-01 Sample CRUD endpoint | Pass | `Api/Controllers/V1/EventsController.cs`, `Application/Events/*`, `Domain/Events/Event.cs` | `CreateEventTests`, `GetEventTests`, `ListEventsTests`, `UpdateEventTests`, `DeleteEventTests` |
 | API-02 API versioning | Pass | `AddApiVersioning` in `Api/DependencyInjection.cs`, route `api/v{version:apiVersion}/events` | `SecurityHeadersTests.Versioned_endpoints_report_supported_versions` |
-| API-03 Docs page with versioning | Pass | `Api/OpenApi/SwaggerSetup.cs`, `ProblemDetailsOperationFilter.cs`, `Options/ApiDocsOptions.cs` | `ApiDocsTests`, `EventsOpenApiTests` |
+| API-03 Docs page with versioning | Pass | `Api/OpenApi/SwaggerSetup.cs`, `ProblemDetailsOperationFilter.cs`, `Options/ApiDocsOptions.cs` | `ApiDocsTests`, `EventsOpenApiTests` (every operation documents 400, 404, 405, 409, 413, 415, 500 and 504 as ProblemDetails) |
 | API-04 Request validation | Pass | `Api/Infrastructure/ValidationActionFilter.cs`, `Contracts/Events/*Validator`, domain rules in `Event.cs` | `CreateEventTests`, `UpdateEventTests`, `ListEventsTests`, `EventCreateTests`, `EventUpdateTests` |
 | API-05 Same success format | Pass | `Api/Infrastructure/Envelope.cs`, `EnvelopeResultFilter.cs` | Envelope assertions in every Events test |
 | API-06 Same error format | Pass | `ProblemDetailsSetup.cs`, `GlobalExceptionHandler.cs`, `ModelBindingProblemFactory.cs`, status code pages | `ErrorFormatTests` (400, 404, 405, 409, 413, 415, 500, 504). 401/403/422/429 arrive with 002 and 004 |
 | API-07 Central error handler | Pass | `GlobalExceptionHandler.cs`, `ErrorResponseLoggingMiddleware.cs` | `ErrorFormatTests` (logged exactly once; Production 500 hides details), `DatabaseOutageTests` |
 | API-08 Mapping between layers | Pass | `Api/Mapping/EventsApiMapper.cs`, `Application/Events/EventMapper.cs` (Mapperly); command → entity via `Event.Create` / `Update` | `EventsOpenApiTests.Only_http_contract_types_appear_in_the_schemas`, `GetEventTests` (no tenant or deletion fields) |
-| API-09 Pagination, filtering, sorting | Pass | `ListEventsRequest.cs`, `AllowedQueryParametersAttribute.cs`, `EventRepository.SearchAsync` | `ListEventsTests`, `EventServiceListTests`, `EventsPerformanceTests` |
+| API-09 Pagination, filtering, sorting | Pass | `ListEventsRequest.cs`, `AllowedQueryParametersAttribute.cs`, `EventRepository.SearchAsync` | `ListEventsTests` (including title + start range + sort in one query with the ID tie-break), `EventServiceListTests`, `EventsPerformanceTests` |
 | API-10 Idempotency | Pending | — | Feature 004 |
 | API-11 Rate limiting | Pending | — | Feature 002 |
 | API-12 CORS | Pending | — | Feature 002 |
@@ -162,9 +162,9 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
-| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 50 tests |
-| TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 87.4 %; CI coverage gate passed; negative check |
-| TST-03 Integration tests | Partial | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn, `ApiFactory`) | 140 tests. Remaining: authentication cases, feature 002 |
+| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 55 tests |
+| TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 88.1 %; CI coverage gate passed; negative check |
+| TST-03 Integration tests | Partial | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn, `ApiFactory`) | 142 tests. Remaining: authentication cases, feature 002 |
 | TST-04 Authorization tests | Pending | — | Feature 002 |
 | TST-05 Architecture tests | Pass | `tests/Acme.Ticketing.ArchitectureTests` (ArchUnitNET, `Program.cs` rule) | 7 tests; negative check |
 

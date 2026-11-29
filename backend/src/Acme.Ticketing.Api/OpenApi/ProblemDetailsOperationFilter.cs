@@ -20,6 +20,7 @@ public sealed class ProblemDetailsOperationFilter : IOperationFilter
         (StatusCodes.Status413PayloadTooLarge, "The request body is over the limit.", typeof(ProblemDetails)),
         (StatusCodes.Status415UnsupportedMediaType, "The request content type is not supported.", typeof(ProblemDetails)),
         (StatusCodes.Status500InternalServerError, "An unexpected error occurred.", typeof(ProblemDetails)),
+        (StatusCodes.Status504GatewayTimeout, "The request took longer than the configured timeout.", typeof(ProblemDetails)),
     ];
 
     public void Apply(OpenApiOperation operation, OperationFilterContext context)

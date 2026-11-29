@@ -25,7 +25,7 @@ The frontend apps (features 008–010) will generate their API client from this 
     `/swagger/v1/swagger.json`.
   - Swagger UI at `/swagger` with a version drop-down.
   - `ProblemDetailsOperationFilter` adds `application/problem+json` responses for
-    400/404/405/409/413/415/500 to every operation.
+    400/404/405/409/413/415/500/504 to every operation.
   - Success responses are documented with `[ProducesResponseType<Envelope<T>>]`; custom schema IDs give
     readable names such as `EventResponseEnvelope`.
   - A `Bearer` (JWT) security scheme is defined but applied to no operation.
@@ -55,7 +55,7 @@ Negative / trade-offs:
   Swashbuckle 6 do not compile as-is.
 - Two third-party packages (Asp.Versioning, Swashbuckle) must move together with major ASP.NET Core
   releases.
-- The ProblemDetails filter adds all seven error responses to every operation, even where one cannot
+- The ProblemDetails filter adds all eight error responses to every operation, even where one cannot
   occur (for example 409 on a GET).
 
 For later features:
