@@ -243,13 +243,13 @@ Single backend solution at the repository root: `src/Acme.Ticketing.{Domain,Appl
 
 ### Tests for User Story 5 ⚠️ write first, confirm they fail
 
-- [ ] T099 [P] [US5] Create `EventServiceDeleteTests` in `tests/Acme.Ticketing.UnitTests/Application/Events/EventServiceDeleteTests.cs`: missing event → `NotFoundException` and no save; existing event → `Remove` then one save
-- [ ] T100 [P] [US5] Create `DeleteEventTests` in `tests/Acme.Ticketing.IntegrationTests/Events/DeleteEventTests.cs`: 204 with empty body; row retained with data-model.md `Event.IsDeleted` = true, `Event.DeletedAt` set, `Event.DeletedBy` = `"system"`, `Event.Version` incremented (SC-004); afterwards `GET` → 404, list excludes it and `totalCount` drops, `PUT` → 404, second `DELETE` → 404 with no further row change; unknown, malformed and other-tenant IDs → 404 (US5-1 to US5-3; `contracts/events-api.md` Delete)
+- [X] T099 [P] [US5] Create `EventServiceDeleteTests` in `tests/Acme.Ticketing.UnitTests/Application/Events/EventServiceDeleteTests.cs`: missing event → `NotFoundException` and no save; existing event → `Remove` then one save
+- [X] T100 [P] [US5] Create `DeleteEventTests` in `tests/Acme.Ticketing.IntegrationTests/Events/DeleteEventTests.cs`: 204 with empty body; row retained with data-model.md `Event.IsDeleted` = true, `Event.DeletedAt` set, `Event.DeletedBy` = `"system"`, `Event.Version` incremented (SC-004); afterwards `GET` → 404, list excludes it and `totalCount` drops, `PUT` → 404, second `DELETE` → 404 with no further row change; unknown, malformed and other-tenant IDs → 404 (US5-1 to US5-3; `contracts/events-api.md` Delete)
 
 ### Implementation for User Story 5
 
-- [ ] T101 [US5] Add `DeleteAsync(Guid id, CancellationToken)` to `IEventService`/`EventService` in `src/Acme.Ticketing.Application/Events/`: load (filters hide deleted/foreign → `NotFoundException`) → `Remove` → `SaveChangesAsync`
-- [ ] T102 [US5] Add `DELETE {id:guid}` → `NoContent()` (204) to `src/Acme.Ticketing.Api/Controllers/V1/EventsController.cs`, with 404 in the documented responses (depends on T101)
+- [X] T101 [US5] Add `DeleteAsync(Guid id, CancellationToken)` to `IEventService`/`EventService` in `src/Acme.Ticketing.Application/Events/`: load (filters hide deleted/foreign → `NotFoundException`) → `Remove` → `SaveChangesAsync`
+- [X] T102 [US5] Add `DELETE {id:guid}` → `NoContent()` (204) to `src/Acme.Ticketing.Api/Controllers/V1/EventsController.cs`, with 404 in the documented responses (depends on T101)
 
 **Checkpoint**: All six stories work; Events is the complete reference CRUD (FR-041).
 

@@ -14,6 +14,8 @@ public interface IEventService
     Task<PagedResult<EventResponse>> ListAsync(ListEventsQuery query, CancellationToken cancellationToken);
 
     Task<EventResponse> UpdateAsync(UpdateEventCommand command, CancellationToken cancellationToken);
+
+    Task DeleteAsync(Guid id, CancellationToken cancellationToken);
 }
 
 public sealed class EventService(IEventRepository events, IUnitOfWork unitOfWork, TimeProvider clock) : IEventService
@@ -60,6 +62,17 @@ public sealed class EventService(IEventRepository events, IUnitOfWork unitOfWork
         events.SetOriginalVersion(existing, command.Version);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         return existing.ToResponse();
+    }
+
+    /// <summary>
+    /// Soft delete without a version (clarification Q3). Deleted and foreign events are hidden by the
+    /// query filters, so they are not found; persistence records the deletion instead of removing the row.
+    /// </summary>
+    public async Task DeleteAsync(Guid id, CancellationToken cancellationToken)
+    {
+        var existing = await FindAsync(id, cancellationToken);
+        events.Remove(existing);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
     private async Task<Event> FindAsync(Guid id, CancellationToken cancellationToken) =>

@@ -46,5 +46,14 @@ public sealed class EventsController(IEventService events) : ControllerBase
     public async Task<IActionResult> Update(Guid id, UpdateEventRequest request, CancellationToken cancellationToken) =>
         Ok(await events.UpdateAsync(request.ToCommand(id), cancellationToken));
 
+    /// <summary>Deletes an event. No body and no version; deleting again returns 404.</summary>
+    [HttpDelete("{id:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
+    {
+        await events.DeleteAsync(id, cancellationToken);
+        return NoContent();
+    }
+
     private string RequestedVersion() => RouteData.Values["version"]?.ToString() ?? "1";
 }
