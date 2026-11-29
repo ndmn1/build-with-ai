@@ -46,7 +46,7 @@ public static class OpenTelemetrySetup
     private static BaseProcessor<Activity> CreateTraceExportProcessor(OpenTelemetryOptions options) =>
         options.OtlpEndpointUri is { } endpoint
             ? new BatchActivityExportProcessor(new OtlpTraceExporter(new OtlpExporterOptions { Endpoint = endpoint }))
-            : new CompositeProcessor<Activity>([]);
+            : new NoExportProcessor();
 
     private static PeriodicExportingMetricReader CreateMetricReader(OpenTelemetryOptions options) =>
         new PeriodicExportingMetricReader(
@@ -59,6 +59,9 @@ public static class OpenTelemetrySetup
         public Resource Detect() =>
             ResourceBuilder.CreateEmpty().AddService(serviceName, serviceVersion: version).Build();
     }
+
+    /// <summary>Stands in for the trace exporter when export is off; spans are still created for logs and other listeners.</summary>
+    private sealed class NoExportProcessor : BaseProcessor<Activity>;
 
     /// <summary>Keeps the metric pipeline valid when export is off; collected values are discarded.</summary>
     private sealed class NoopMetricExporter : BaseExporter<Metric>

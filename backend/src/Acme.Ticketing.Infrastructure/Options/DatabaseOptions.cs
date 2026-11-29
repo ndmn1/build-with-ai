@@ -26,7 +26,8 @@ public sealed class DatabaseOptions
 
     public bool ApplyMigrationsOnStartup { get; set; }
 
-    public DatabaseProvider ProviderKind => Enum.Parse<DatabaseProvider>(Provider, ignoreCase: true);
+    /// <summary>The parsed provider. A method, not a property, so validation never evaluates it on a bad value.</summary>
+    public DatabaseProvider GetProviderKind() => Enum.Parse<DatabaseProvider>(Provider, ignoreCase: true);
 
     internal static bool IsSupportedProvider(string? value) =>
         !string.IsNullOrWhiteSpace(value)

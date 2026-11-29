@@ -1,0 +1,64 @@
+using System.Net;
+using System.Text.Json.Nodes;
+using Acme.Ticketing.IntegrationTests.Infrastructure;
+
+namespace Acme.Ticketing.IntegrationTests.Health;
+
+/// <summary>US1-2, OBS-04: liveness and readiness, with details only for internal callers.</summary>
+public sealed class HealthCheckTests(ApiFactory factory) : IntegrationTestBase(factory)
+{
+    [Fact]
+    public async Task Live_returns_200_healthy_without_an_envelope()
+    {
+        var response = await Client.GetAsync("/health/live");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).ShouldBe("Healthy");
+    }
+
+    [Fact]
+    public async Task Ready_returns_200_when_the_database_is_up()
+    {
+        var response = await Client.GetAsync("/health/ready");
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).ShouldBe("Healthy");
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    public async Task Ready_returns_detailed_json_to_internal_callers(string callerIp)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/health/ready");
+        request.Headers.Add(ApiFactory.TestRemoteIpHeader, callerIp);
+
+        var response = await Client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        response.Content.Headers.ContentType!.MediaType.ShouldBe("application/json");
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        body["status"]!.GetValue<string>().ShouldBe("Healthy");
+        var database = body["checks"]!.AsObject().Single();
+        database.Value!["status"]!.GetValue<string>().ShouldBe("Healthy");
+        database.Value["durationMs"].ShouldNotBeNull();
+        body["data"].ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("203.0.113.5")]
+    [InlineData(null)]
+    public async Task Ready_returns_plain_text_to_other_callers(string? callerIp)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/health/ready");
+        if (callerIp is not null)
+        {
+            request.Headers.Add(ApiFactory.TestRemoteIpHeader, callerIp);
+        }
+
+        var response = await Client.SendAsync(request);
+
+        response.Content.Headers.ContentType!.MediaType.ShouldBe("text/plain");
+        (await response.Content.ReadAsStringAsync()).ShouldBe("Healthy");
+    }
+}

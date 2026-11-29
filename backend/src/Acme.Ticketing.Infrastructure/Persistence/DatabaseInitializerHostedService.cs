@@ -1,4 +1,5 @@
 using Acme.Ticketing.Infrastructure.Options;
+using Acme.Ticketing.Infrastructure.Persistence.Seeding;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -9,7 +10,8 @@ namespace Acme.Ticketing.Infrastructure.Persistence;
 
 /// <summary>
 /// Startup database work. Applies pending migrations only when
-/// <c>Database:ApplyMigrationsOnStartup=true</c>, which validation forbids in Production (DAT-03).
+/// <c>Database:ApplyMigrationsOnStartup=true</c>, which validation forbids in Production (DAT-03), then
+/// seeds sample data in Development and Testing only (DAT-06).
 /// </summary>
 public sealed partial class DatabaseInitializerHostedService(
     IServiceScopeFactory scopeFactory,
@@ -26,6 +28,11 @@ public sealed partial class DatabaseInitializerHostedService(
             var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
             LogApplyingMigrations(logger, environment.EnvironmentName);
             await db.Database.MigrateAsync(cancellationToken);
+        }
+
+        if (DevDataSeeder.IsEnabledFor(environment))
+        {
+            await scope.ServiceProvider.GetRequiredService<DevDataSeeder>().SeedAsync(cancellationToken);
         }
     }
 

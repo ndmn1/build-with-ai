@@ -14,7 +14,7 @@ public static class DatabaseProviderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentNullException.ThrowIfNull(options);
 
-        switch (options.ProviderKind)
+        switch (options.GetProviderKind())
         {
             case DatabaseProvider.PostgreSql:
                 builder.UseNpgsql(

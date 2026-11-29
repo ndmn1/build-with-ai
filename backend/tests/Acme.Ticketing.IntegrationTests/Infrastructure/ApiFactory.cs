@@ -30,7 +30,7 @@ public class ApiFactory : WebApplicationFactory<Program>
     {
     }
 
-    public ApiFactory(ApiFactoryOptions options)
+    internal ApiFactory(ApiFactoryOptions options)
     {
         _options = options;
         ConnectionString = options.ConnectionString ?? PostgresFixture.Current.ConnectionString;

@@ -1,14 +1,17 @@
 using Acme.Ticketing.Application.Abstractions;
+using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Infrastructure.Options;
 using Acme.Ticketing.Infrastructure.Persistence;
 using Acme.Ticketing.Infrastructure.Persistence.Interceptors;
 using Acme.Ticketing.Infrastructure.Persistence.Repositories;
+using Acme.Ticketing.Infrastructure.Persistence.Seeding;
 using Acme.Ticketing.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -17,6 +20,11 @@ namespace Acme.Ticketing.Infrastructure;
 /// <summary>The Infrastructure layer's single composition root (CB-03).</summary>
 public static class DependencyInjection
 {
+    /// <summary>Health checks with this tag decide readiness (<c>/health/ready</c>).</summary>
+    public const string ReadyTag = "ready";
+
+    public const string DatabaseHealthCheckName = "database";
+
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -63,8 +71,20 @@ public static class DependencyInjection
 
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<IEventRepository, EventRepository>();
+        services.AddScoped<DevDataSeeder>();
 
         services.AddHostedService<DatabaseInitializerHostedService>();
+
+        // Readiness: can the database be reached? Provider-neutral EF Core check with a 5 s timeout (research R13).
+        services.AddHealthChecks().AddDbContextCheck<TicketingDbContext>(DatabaseHealthCheckName, tags: [ReadyTag]);
+        services.Configure<HealthCheckServiceOptions>(options =>
+        {
+            foreach (var registration in options.Registrations.Where(r => r.Name == DatabaseHealthCheckName))
+            {
+                registration.Timeout = TimeSpan.FromSeconds(5);
+            }
+        });
 
         return services;
     }
