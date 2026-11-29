@@ -8,7 +8,23 @@ A project for building software effectively with AI, using Spec Kit (spec-driven
 
 The repository holds the backend API (C# / ASP.NET Core, in `backend/`: `backend/src` and `backend/tests`) and, from feature 008, three Next.js frontend apps in `web/` (`FE01`–`FE03`): an organizer portal, an attendee storefront and a door check-in app.
 
-There is no application code yet. Build, lint and test commands will be added here once feature 001 creates the solution.
+Feature 001 created the solution `Acme.Ticketing.slnx` (.NET 10, SDK pinned in `global.json`). Its .NET files (`Acme.Ticketing.slnx`, `global.json`, `Directory.*.props`, `.config/`, `Dockerfile`) are in `backend/`. Run .NET commands from `backend/` (Docker must be running for integration tests):
+
+```bash
+dotnet restore --locked-mode                         # lock files are committed; never update them by accident
+dotnet format --verify-no-changes                    # format/style check (CI fails on any change)
+dotnet build -c Release                              # warnings are errors: must be 0 warnings
+dotnet test -c Release --filter "Category!=Performance" --collect:"XPlat Code Coverage" --results-directory TestResults
+dotnet test tests/Acme.Ticketing.IntegrationTests -c Release --filter "FullyQualifiedName~ListEventsTests"   # one test class
+dotnet test tests/Acme.Ticketing.IntegrationTests -c Release --filter "Category=Performance"                 # SC-005, local only
+dotnet tool restore                                  # dotnet-ef and reportgenerator
+dotnet reportgenerator -reports:"TestResults/**/coverage.cobertura.xml" -targetdir:coverage-report -reporttypes:"Html;JsonSummary" -assemblyfilters:"+Acme.Ticketing.Domain;+Acme.Ticketing.Application"   # gate: 80 % lines
+dotnet ef migrations add <Name> --project src/Acme.Ticketing.Infrastructure --startup-project src/Acme.Ticketing.Api --output-dir Persistence/Migrations
+dotnet ef migrations has-pending-model-changes --project src/Acme.Ticketing.Infrastructure --startup-project src/Acme.Ticketing.Api
+docker compose up -d                                 # from the repository root: PostgreSQL only; needs .env from .env.example
+```
+
+Integration tests share one PostgreSQL container and run serially; tests that need other settings or an environment create their own `ApiFactory`. `dotnet ef migrations bundle` adds your runtime to the lock files: discard that change. README.md has setup, configuration and conventions; docs/architecture.md and docs/adr/ explain the design.
 
 ## Sources of truth
 

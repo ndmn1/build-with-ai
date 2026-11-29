@@ -97,6 +97,33 @@ Development applies pending migrations at startup (`Database:ApplyMigrationsOnSt
 `appsettings.Development.json`). Production refuses to start with that setting on: deployments run the
 migration bundle instead.
 
+## Logs and traces
+
+Development writes readable text logs. Every other environment writes one JSON object per line with
+`@t`, `@l`, `@m`, `TraceId`, `CorrelationId`, `Environment`, `Version` and `UserId`. This line is
+from the container image running with `ASPNETCORE_ENVIRONMENT=Staging`, after
+`curl -H "X-Correlation-ID: demo-123" http://localhost:5081/api/v1/nope`:
+
+```json
+{"@t":"2026-11-29T14:45:34.4000642+00:00","@l":"Warning","@m":"Request GET /api/v1/nope failed with 404","TraceId":"0f5524dcfd54f8b0a7a2398b4f3c8a18","SpanId":"fb6275b82e918404","Method":"GET","Path":"/api/v1/nope","StatusCode":404,"EventId":{"Id":1471162523,"Name":"LogClientErrorResponse"},"SourceContext":"Acme.Ticketing.Api.Middleware.ErrorResponseLoggingMiddleware","RequestId":"0HNQE4TM8V1GI:00000001","RequestPath":"/api/v1/nope","ConnectionId":"0HNQE4TM8V1GI","CorrelationId":"demo-123","Environment":"Staging","Version":"0.1.0+ddce4142b5477ce3407cbbb40e3b02f9eca67945","UserId":"system"}
+```
+
+Each failed request has exactly one Warning (4xx) or Error (5xx) line plus one Information access
+line, both with the same `CorrelationId`. Values of properties named in `Logging:Masking:PropertyNames`
+are written as `***`. Request and response bodies are never logged.
+
+To view traces locally:
+
+```bash
+docker compose --profile tracing up -d          # from the root: adds the Aspire dashboard (OTLP 4317, UI 18888)
+cd backend
+OpenTelemetry__OtlpEndpoint=http://localhost:4317 dotnet run --project src/Acme.Ticketing.Api
+curl http://localhost:5080/api/v1/events/0193f1d2-5eed-7000-8000-000000000001
+```
+
+Open <http://localhost:18888>: the trace shows the HTTP server span with a child PostgreSQL span.
+Without `OpenTelemetry:OtlpEndpoint` nothing is exported.
+
 ## Configuration
 
 All settings are bound to typed options and validated at startup. A missing or invalid value stops the
