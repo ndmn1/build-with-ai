@@ -148,8 +148,8 @@ introduces an alternative to an Effective Answer.
     `[ProducesResponseType<Envelope<EventResponse>>]`.
   - `AddProblemDetails` with `CustomizeProblemDetails` adds `traceId` (W3C trace ID of the current
     `Activity`) and `correlationId` to **every** ProblemDetails, including those from
-    `[ApiController]` client-error mapping and from `UseStatusCodePages` (unknown route 404, 405,
-    413 and the timeout status).
+    `[ApiController]` client-error mapping and from `UseStatusCodePages` (unknown route 404, 405
+    and the timeout status). A 413 comes through the exception handler (R15).
   - `GlobalExceptionHandler : IExceptionHandler` maps `DomainValidationException` and
     `FluentValidation.ValidationException` → 400, `NotFoundException` → 404,
     `ConflictException` / `DbUpdateConcurrencyException` / unique or check constraint
@@ -158,8 +158,12 @@ introduces an alternative to an Effective Answer.
     never contains exception messages, stack traces or SQL (`API-07`).
   - **Logged exactly once**: the handler logs 4xx at Warning and 5xx at Error, with correlation ID.
     The built-in exception-handler diagnostics are suppressed for handled exceptions
-    (`ExceptionHandlerOptions.SuppressDiagnosticsCallback`). Non-exception errors (unknown route,
-    405, 415) are logged once by a status-code-pages hook at Warning. Serilog request logging writes
+    (`ExceptionHandlerOptions.SuppressDiagnosticsCallback`) and the handler sets an `ErrorLogged`
+    marker in `HttpContext.Items`. Every other error response (400 from the validation filter and
+    model binding, unknown route 404, 405, 415, 504) is logged once by an
+    `ErrorResponseLoggingMiddleware` outside the exception handler, which skips marked requests.
+    A status-code-pages hook would miss the 400 and 415 responses, because `[ApiController]`
+    already gives them a body. Serilog request logging writes
     one Information access line per request, never at Warning or above.
 - **Alternatives considered**: Hand-building envelopes in each action (`API-05` forbids it);
   Result-pattern returns instead of exceptions (the checklist example and constitution describe a
@@ -238,10 +242,20 @@ introduces an alternative to an Effective Answer.
 - **Decision**: Outside Development, `UseHsts()` + `UseHttpsRedirection()`. In containers behind a
   TLS-terminating proxy, `ForwardedHeaders` is enabled from settings. A small
   `SecurityHeadersMiddleware` sets `X-Content-Type-Options: nosniff` on every response, and
-  `Cache-Control: no-store` on every `/api/*` response (organizer data). Kestrel
-  `Limits.MaxRequestBodySize` = `RequestLimits:MaxRequestBodySizeBytes` (default 1 048 576). Request
+  `Cache-Control: no-store` on every `/api/*` response (organizer data). A
+  `RequestBodyLimitMiddleware` enforces `RequestLimits:MaxRequestBodySizeBytes` (default 1 048 576):
+  it sets `IHttpMaxRequestBodySizeFeature` and rejects an oversize `Content-Length` with a 413
+  `BadHttpRequestException`, so the limit also holds under the in-memory test server, which ignores
+  Kestrel options. Kestrel `Limits.MaxRequestBodySize` is set to the same value as a backstop. Request
   timeouts middleware has a default policy of `RequestLimits:TimeoutSeconds` (default 30) and
-  timeout status 504, which status code pages render as ProblemDetails.
+  timeout status 504, which status code pages render as ProblemDetails. Body-limit and timeout
+  middleware run after routing so per-endpoint metadata (`[RequestSizeLimit]`, `[RequestTimeout]`)
+  can override the defaults, as FR-019 allows. The body-limit middleware sets the feature to the
+  effective limit, which also raises or lowers Kestrel's limit for that request. The security
+  headers middleware runs right after the correlation middleware and sets its headers in
+  `Response.OnStarting`. The exception handler clears response headers and sets
+  `Cache-Control: no-cache,no-store`, and a callback registered earlier runs later, so it restores
+  `nosniff` and `no-store`.
 - **Note**: the request-timeouts middleware does not fire while a debugger is attached; the
   integration test runs without one.
 
@@ -289,7 +303,10 @@ introduces an alternative to an Effective Answer.
     `IUnitOfWork` / `TimeProvider` (`FakeTimeProvider`).
   - `Acme.Ticketing.IntegrationTests`: `WebApplicationFactory<Program>` + `Testcontainers.PostgreSql`
     (`T03`), one container per test run, Respawn to reset between tests, migrations applied with
-    `MigrateAsync`. A test-only controller (added as an application part in the test host) provides
+    `MigrateAsync`. Test parallelization is disabled for this project, because a shared database
+    with resets between tests is not safe for parallel test classes. The readiness-outage test uses
+    its own container on a fixed host port, so stopping it doesn't affect other tests and the
+    connection string survives the restart. A test-only controller (added as an application part in the test host) provides
     "throw", "slow" and "echo body" endpoints for the 500, timeout and 413 cases. An in-memory
     Serilog sink captures log events for the "logged once" and masking assertions.
   - `Acme.Ticketing.ArchitectureTests`: ArchUnitNET (`TngTech.ArchUnitNET.xUnitV3`, or the core

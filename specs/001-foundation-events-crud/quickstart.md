@@ -99,7 +99,7 @@ a child PostgreSQL span.
 dotnet restore --locked-mode
 dotnet format --verify-no-changes
 dotnet build -c Release                       # must report 0 warnings
-dotnet test -c Release --collect:"XPlat Code Coverage"
+dotnet test -c Release --filter "Category!=Performance" --collect:"XPlat Code Coverage"
 dotnet ef migrations has-pending-model-changes --project src/Acme.Ticketing.Infrastructure --startup-project src/Acme.Ticketing.Api
 docker build -t acme-ticketing-api:local .
 docker inspect --format '{{.Config.User}}' acme-ticketing-api:local   # non-root (e.g. "app" / 1654)
@@ -111,11 +111,16 @@ Negative checks for the "How to verify" steps:
 
 | Item | Do this | Expected |
 |---|---|---|
-| `TST-05` / SC-008 | add a reference from Domain to EF Core | architecture tests fail |
-| `CB-06` | mis-indent a file | format step fails |
-| `CB-07` | add an unused variable | build fails (warning as error) |
-| `OBS-06` | drop a `CancellationToken` argument | build fails (CA2016) |
-| `SEC-08` / SC-010 | reference a package version with a known High CVE | pipeline fails; no image built |
+| `TST-05` / SC-008 | add a reference from Domain to EF Core | architecture tests fail; no image built |
+| `CB-06` / SC-010 | mis-indent a file | format step fails; no image built |
+| `CB-07` / SC-010 | add an unused variable | build fails (warning as error); no image built |
+| `OBS-06` | drop a `CancellationToken` argument | build fails (CA2016); no image built |
+| `SEC-08` / SC-010 | reference a package version with a known High CVE | `security` job fails; no image built |
+| `SEC-08` / SC-010 | commit a file containing a randomly generated, never-valid token in a pattern gitleaks detects (for example a fake AWS access key) | gitleaks step fails; no image built |
+| `TST-02` / SC-010 | change an assertion so one unit test fails | test step fails; no image built |
+
+Run these on a scratch branch and delete the branch (locally and on the remote) afterwards, so
+the fake secret never reaches `main`.
 
 ## 8. Compliance
 

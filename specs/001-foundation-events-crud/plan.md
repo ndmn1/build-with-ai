@@ -25,7 +25,7 @@ organizer is a configured default, and feature 002 only swaps the `ITenantContex
 
 **Language/Version**: C# 14 / .NET 10 (LTS), SDK pinned in `global.json` (`10.0.100`, `rollForward: latestFeature`)
 
-**Primary Dependencies**: ASP.NET Core 10 (controllers), Asp.Versioning.Mvc (+ApiExplorer), Swashbuckle.AspNetCore, FluentValidation, Riok.Mapperly, EF Core 10 + Npgsql.EntityFrameworkCore.PostgreSQL + EFCore.NamingConventions, Serilog.AspNetCore (+ formatting/compact), OpenTelemetry (.Extensions.Hosting, .Instrumentation.AspNetCore/.Http/.Runtime, .Exporter.OpenTelemetryProtocol, Npgsql.OpenTelemetry), Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore
+**Primary Dependencies**: ASP.NET Core 10 (controllers), Asp.Versioning.Mvc (+ApiExplorer), Swashbuckle.AspNetCore, FluentValidation (+DependencyInjectionExtensions), Riok.Mapperly, EF Core 10 + Npgsql.EntityFrameworkCore.PostgreSQL + EFCore.NamingConventions, Serilog.AspNetCore (+ formatting/compact), OpenTelemetry (.Extensions.Hosting, .Instrumentation.AspNetCore/.Http/.Runtime, .Exporter.OpenTelemetryProtocol, Npgsql.OpenTelemetry), Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore
 
 **Storage**: PostgreSQL 18 (provider chosen by configuration; only PostgreSQL implemented in 001), via EF Core migrations
 
@@ -182,9 +182,12 @@ Domain.
 
 ## Key design notes
 
-- **Request flow**: `CorrelationIdMiddleware` → Serilog request logging → exception handler →
-  status code pages → HSTS/HTTPS (non-Development) → security headers → request timeouts →
-  routing → controllers (validation filter → action → envelope filter).
+- **Request flow**: `CorrelationIdMiddleware` → security headers (set in `OnStarting`, so they
+  survive the exception handler clearing headers) → Serilog request logging → error response
+  logging → exception handler → status code pages → HSTS/HTTPS (non-Development) → routing →
+  request body limit → request timeouts (both after routing, so per-endpoint `[RequestSizeLimit]`
+  / `[RequestTimeout]` can override the defaults) → controllers (validation filter → action →
+  envelope filter).
 - **Update concurrency** (research R7): load → compare `version` (mismatch → 409) → domain
   `Update` → set the token's original value → save. `DbUpdateConcurrencyException` → 409. Both a
   resent request and the loser of a race get 409.

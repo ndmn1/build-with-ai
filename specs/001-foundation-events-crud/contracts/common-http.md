@@ -40,12 +40,22 @@ Every 4xx/5xx response is `application/problem+json`:
 | 404 | not-found handling, unknown route, malformed ID | includes any path that matches no route |
 | 405 | routing | includes an `Allow` header |
 | 409 | stale version, concurrency race, DB constraint | |
-| 413 | Kestrel body limit | |
+| 413 | request body limit middleware (`Content-Length` over the limit); Kestrel limit as backstop | |
 | 415 | `[Consumes("application/json")]` | |
-| 500 | anything unhandled | `title`: "An unexpected error occurred"; outside Development, no exception message, stack trace or SQL |
+| 500 | anything unhandled, including the database being unreachable | `title`: "An unexpected error occurred"; outside Development, no exception message, stack trace or SQL. The Api layer can't recognise provider exceptions (`DAT-02`), so an outage is a 500; readiness reports it as 503 |
 | 504 | request timeout | |
 
 401, 403, 422 and 429 use the same format when features 002 and 004 introduce them.
+
+### Model-binding errors
+
+Malformed or empty JSON and a timestamp without an offset fail before the validation filter runs.
+They return the same 400 ValidationProblemDetails shape, with `traceId` and `correlationId`:
+
+- A field error uses the field's camelCase name: `errors.startsAt`, never the JSON path `$.startsAt`.
+- A body that is missing or can't be parsed is reported under `errors.body`.
+- The framework's argument-level "field is required" message (key `""` or the argument name, such
+  as `request`) is never returned.
 
 Each failure is logged **exactly once**, with its correlation ID: Warning for 4xx, Error for 5xx.
 
@@ -56,8 +66,8 @@ Each failure is logged **exactly once**, with its correlation ID: Warning for 4x
 | `X-Correlation-ID` | request (optional) | If valid (≤ 128 chars, `[A-Za-z0-9._:-]`), it is used as is. Otherwise a new one is generated. |
 | `X-Correlation-ID` | response | Always present. Equals the request value or the generated one. |
 | `api-supported-versions` | response | `1.0` on versioned endpoints (`API-02`). |
-| `X-Content-Type-Options: nosniff` | response | Every response. |
-| `Cache-Control: no-store` | response | Every `/api/*` response (organizer data). |
+| `X-Content-Type-Options: nosniff` | response | Every response, including errors from the exception handler. |
+| `Cache-Control: no-store` | response | Every `/api/*` response (organizer data), including errors; replaces the exception handler's `no-cache,no-store`. |
 | `Strict-Transport-Security` | response | Outside Development only. Plain HTTP is redirected to HTTPS. |
 | `Location` | response | On 201. |
 | `Allow` | response | On 405. |
@@ -68,6 +78,9 @@ Each failure is logged **exactly once**, with its correlation ID: Warning for 4x
 |---|---|---|---|
 | Max request body | `RequestLimits:MaxRequestBodySizeBytes` | 1 048 576 (1 MB) | 413 ProblemDetails |
 | Request timeout | `RequestLimits:TimeoutSeconds` | 30 | 504 ProblemDetails |
+
+Defaults apply to every endpoint. An endpoint may override them with `[RequestSizeLimit]` /
+`[RequestTimeout]`.
 
 ## Health (`OBS-04`, FR-006)
 

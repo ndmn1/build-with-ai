@@ -20,8 +20,13 @@ that names the key. Environment variables use `__` as the separator (for example
 | `OpenTelemetry:ServiceName` | string | no | `acme-ticketing-api` | non-empty | no |
 | `HealthChecks:InternalNetworks` | string[] (CIDR) | no | `["127.0.0.1/32", "::1/128"]` | valid CIDR | no |
 | `ForwardedHeaders:Enabled` | bool | no | `false` | — | no |
+| `HttpsRedirection:HttpsPort` | int | no | — (uses the server's HTTPS endpoint if it has one; otherwise no redirect and a startup warning) | 1 – 65 535 when set | no |
 | `Logging:Masking:PropertyNames` | string[] | no | Password, Secret, Token, Authorization, Cookie, Email, Phone, CardNumber | — | no |
 | `Serilog:*` | Serilog settings | no | set in code; overrides allowed | — | no |
+
+A deployed instance behind a TLS-terminating proxy sets `ForwardedHeaders:Enabled=true` and
+`HttpsRedirection:HttpsPort=443`, so plain requests are redirected (FR-019). Local `Staging`
+runs over plain HTTP leave the port unset, so they are not redirected.
 
 Docker Compose (`.env`, git-ignored; `.env.example` committed):
 
