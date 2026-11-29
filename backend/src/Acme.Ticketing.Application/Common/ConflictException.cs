@@ -21,6 +21,16 @@ public sealed class ConflictException : Exception
     {
     }
 
+    /// <summary>
+    /// True when the conflict is a stale version or a lost race with another writer (not a broken
+    /// database rule), so a caller that does not depend on the version may reload and try again.
+    /// </summary>
+    public bool IsConcurrentChange { get; private init; }
+
+    /// <summary>A stale version or a lost race on <paramref name="resource"/>, with the contract detail.</summary>
+    public static ConflictException ConcurrentChange(string resource, Exception? innerException = null) =>
+        new(StaleVersionDetail(resource), innerException!) { IsConcurrentChange = true };
+
     /// <summary>The detail returned for a stale, resent or racing update of a resource.</summary>
     public static string StaleVersionDetail(string resource) =>
         $"The {resource} was changed by someone else. Fetch it again and retry.";

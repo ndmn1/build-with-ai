@@ -390,6 +390,14 @@
           "Serilog": "4.2.0"
         }
       },
+      "Serilog.Formatting.Compact": {
+        "type": "Transitive",
+        "resolved": "3.0.0",
+        "contentHash": "wQsv14w9cqlfB5FX2MZpNsTawckN4a8dryuNGbebB/3Nh1pXnROHZov3swtu3Nj5oNG7Ba+xdu7Et/ulAUPanQ==",
+        "dependencies": {
+          "Serilog": "4.0.0"
+        }
+      },
       "Serilog.Settings.Configuration": {
         "type": "Transitive",
         "resolved": "10.0.0",
@@ -552,7 +560,6 @@
           "Riok.Mapperly": "[4.3.1, )",
           "Serilog.AspNetCore": "[10.0.0, )",
           "Serilog.Expressions": "[5.1.0, )",
-          "Serilog.Formatting.Compact": "[3.0.0, )",
           "Swashbuckle.AspNetCore": "[10.3.1, )"
         }
       },
@@ -813,15 +820,6 @@
         "contentHash": "axPczsb3Updv6rG3Tyf9m7r97DzmaibMSa+eTE3z21dmvi/e9UUpWrhf8mTFaBZghPULkdHTSdY0uyaPVK/3Vw==",
         "dependencies": {
           "Serilog": "4.4.1"
-        }
-      },
-      "Serilog.Formatting.Compact": {
-        "type": "CentralTransitive",
-        "requested": "[3.0.0, )",
-        "resolved": "3.0.0",
-        "contentHash": "wQsv14w9cqlfB5FX2MZpNsTawckN4a8dryuNGbebB/3Nh1pXnROHZov3swtu3Nj5oNG7Ba+xdu7Et/ulAUPanQ==",
-        "dependencies": {
-          "Serilog": "4.0.0"
         }
       },
       "Swashbuckle.AspNetCore": {

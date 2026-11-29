@@ -7,6 +7,8 @@ items pass their "How to verify" step.
 - **Last updated**: 2026-11-29, feature [001-foundation-events-crud](../specs/001-foundation-events-crud/spec.md)
 - **Evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4, and the GitHub Actions
   `ci` workflow: run on `main` at `8ae15eb` with `build-test`, `security` and `image` all successful.
+  The later commits (T113, T115–T118) are verified locally and not pushed yet; their `ci` run is
+  still to be recorded.
 
 Status values: **Pass** (verified), **Partial** (the 001 part is verified; the rest is scheduled),
 **Pending** (scheduled in a later feature).
@@ -29,12 +31,13 @@ and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
 | `dotnet restore --locked-mode` | Pass |
 | `dotnet format --verify-no-changes` | Pass (no changes) |
 | `dotnet build -c Release` | Pass, 0 warnings, 0 errors |
-| Unit tests | 50 passed |
+| Unit tests | 55 passed |
 | Architecture tests | 7 passed |
-| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 131 passed |
-| Line coverage, Domain + Application (gate 80 %) | **87.4 %** (Application 88.0 %, Domain 86.4 %; 125 of 143 lines), branch 100 % |
+| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 140 passed |
+| Line coverage, Domain + Application (gate 80 %) | **88.1 %** (Application 89.1 %, Domain 86.4 %; 133 of 151 lines), branch 100 % |
 | SC-005 performance, 10 000 events, 200 requests each | list p95 **13.3 ms**, get-by-ID p95 **3.1 ms** (target < 1 s) |
 | SC-003 concurrency, 50 iterations of two parallel PUTs | exactly one 200 and one 409 every time; final version 2 |
+| FR-028 delete concurrency, 50 iterations each (`DeleteConcurrencyTests`) | two parallel DELETEs: one 204 and one 404 every time, version 2; PUT + DELETE: DELETE always 204, event deleted |
 | `dotnet ef migrations has-pending-model-changes` | Pass (no changes) |
 | `dotnet ef migrations bundle` | Pass |
 | `docker build` | Pass, 198 MB; `docker inspect` user = `app` (non-root) |
@@ -133,7 +136,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | DAT-01 Persistence base operations | Pass | `Application/Abstractions/IRepository.cs`, `IUnitOfWork.cs`, `Infrastructure/Persistence/Repositories/*` | `EventService*Tests`, Events integration tests |
 | DAT-02 Provider-neutral configuration | Pass | `DatabaseProviderExtensions.cs`, `Options/DatabaseOptions.cs`; Npgsql only in Infrastructure | `LayerDependencyTests.Npgsql_is_referenced_only_from_infrastructure`, `StartupValidationTests` (unsupported provider) |
 | DAT-03 Migrations | Pass | `Persistence/Migrations/*InitialCreate*`, `DatabaseInitializerHostedService.cs` (dev only), migration bundle in CI | `MigrationTests`, `StartupValidationTests` (Production refuses auto-migrate) |
-| DAT-04 Entity base conventions | Pass | `Domain/Common/Entity.cs`, `AuditVersionInterceptor.cs`, `SoftDeleteInterceptor.cs` | `EntityTests`, `EventServiceUpdateTests`, `UpdateEventTests`, `UpdateConcurrencyTests` (changed and unchanged values), `DeleteEventTests` |
+| DAT-04 Entity base conventions | Pass | `Domain/Common/Entity.cs`, `AuditVersionInterceptor.cs`, `SoftDeleteInterceptor.cs` | `EntityTests`, `EventServiceUpdateTests`, `UpdateEventTests`, `UpdateConcurrencyTests` (changed and unchanged values), `DeleteEventTests`, `DeleteConcurrencyTests`, `EventServiceDeleteTests` (retry after a lost race) |
 | DAT-05 Database constraints | Pass | `EventConfiguration.cs` (PK, check constraint, lengths, indexes), `UnitOfWork.cs` (violation → 409) | `MigrationTests` |
 | DAT-06 Development seed data | Pass | `Persistence/Seeding/DevDataSeeder.cs` | `DevDataSeederTests` |
 
@@ -151,7 +154,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | OBS-01 Logging service interface | Pass | `ILogger<T>` with source-generated `[LoggerMessage]` methods; Serilog configured once in `Observability/LoggingSetup.cs` | `LoggingTests` |
 | OBS-02 Correlation ID in every log | Pass | `Middleware/CorrelationIdMiddleware.cs`, `CorrelationIdDelegatingHandler.cs` | `CorrelationIdTests`, `ErrorFormatTests` |
-| OBS-03 Structured JSON logs | Pass | `LoggingSetup.cs` (JSON template outside Development, enrichers, framework noise at Warning) | `LoggingTests`; sample line in `README.md` |
+| OBS-03 Structured JSON logs | Pass | `LoggingSetup.cs` (`Serilog.Expressions` JSON template outside Development, so `@l` is on every line; enrichers, framework noise at Warning) | `LoggingTests`; sample line in `README.md` |
 | OBS-04 Health checks | Pass | `/health/live`, `/health/ready` in `UseApi`, DB check in `Infrastructure/DependencyInjection.cs`, `HealthResponseWriters.cs` | `HealthCheckTests`, `ForwardedHeadersTests` (a spoofed `X-Forwarded-For` doesn't unlock details), `DatabaseOutageTests` (503 within 10 s, recovery without restart) |
 | OBS-05 Tracing and metrics | Pass | `Observability/OpenTelemetrySetup.cs`, Npgsql tracing in `Infrastructure/DependencyInjection.cs`, `docker-compose.yml` `tracing` profile | `TracingTests` |
 | OBS-06 Graceful shutdown and cancellation | Pass | `HostOptions.ShutdownTimeout` = 30 s in `AddApi`, `CA2016` = error in `.editorconfig`, `CancellationToken` on every I/O member | Negative check (`CA2016`) |
@@ -162,7 +165,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 50 tests |
 | TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 87.4 %; CI coverage gate passed; negative check |
-| TST-03 Integration tests | Partial | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn, `ApiFactory`) | 131 tests. Remaining: authentication cases, feature 002 |
+| TST-03 Integration tests | Partial | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn, `ApiFactory`) | 140 tests. Remaining: authentication cases, feature 002 |
 | TST-04 Authorization tests | Pending | — | Feature 002 |
 | TST-05 Architecture tests | Pass | `tests/Acme.Ticketing.ArchitectureTests` (ArchUnitNET, `Program.cs` rule) | 7 tests; negative check |
 

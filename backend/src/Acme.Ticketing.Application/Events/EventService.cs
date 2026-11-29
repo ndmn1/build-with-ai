@@ -22,6 +22,9 @@ public sealed class EventService(IEventRepository events, IUnitOfWork unitOfWork
 {
     private const string Resource = "event";
 
+    /// <summary>How many times a delete is tried when concurrent writes keep winning the race.</summary>
+    public const int MaxDeleteAttempts = 5;
+
     public async Task<EventResponse> CreateAsync(CreateEventCommand command, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(command);
@@ -57,7 +60,7 @@ public sealed class EventService(IEventRepository events, IUnitOfWork unitOfWork
         var existing = await FindAsync(command.Id, cancellationToken);
         if (existing.Version != command.Version)
         {
-            throw new ConflictException(ConflictException.StaleVersionDetail(Resource));
+            throw ConflictException.ConcurrentChange(Resource);
         }
 
         existing.Update(command.Title, command.Description, command.StartsAt, command.EndsAt, clock.GetUtcNow());
@@ -70,12 +73,27 @@ public sealed class EventService(IEventRepository events, IUnitOfWork unitOfWork
     /// <summary>
     /// Soft delete without a version (clarification Q3). Deleted and foreign events are hidden by the
     /// query filters, so they are not found; persistence records the deletion instead of removing the row.
+    /// The save still runs the versioned UPDATE, so the version stays monotonic, but a delete must ignore
+    /// concurrent changes (FR-028): when another writer commits between the load and the save, the
+    /// pending change is discarded and the delete starts again from the current row. If that writer
+    /// deleted the event, the reload finds nothing and the result is 404 (FR-014, US5/AC3).
     /// </summary>
     public async Task DeleteAsync(Guid id, CancellationToken cancellationToken)
     {
-        var existing = await FindAsync(id, cancellationToken);
-        events.Remove(existing);
-        await unitOfWork.SaveChangesAsync(cancellationToken);
+        for (var attempt = 1; ; attempt++)
+        {
+            var existing = await FindAsync(id, cancellationToken);
+            events.Remove(existing);
+            try
+            {
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                return;
+            }
+            catch (ConflictException conflict) when (conflict.IsConcurrentChange && attempt < MaxDeleteAttempts)
+            {
+                unitOfWork.DiscardChanges();
+            }
+        }
     }
 
     private async Task<Event> FindAsync(Guid id, CancellationToken cancellationToken) =>

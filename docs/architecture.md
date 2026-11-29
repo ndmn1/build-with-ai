@@ -132,7 +132,8 @@ JSON and query-string input must carry `Z` or an explicit offset; output is alwa
 
 - **Logs**: Serilog, configured once ([LoggingSetup.cs](../backend/src/Acme.Ticketing.Api/Observability/LoggingSetup.cs)).
   JSON lines outside Development with `@t`, `@l`, `@m`, `CorrelationId`, `TraceId`, `Environment`,
-  `Version`, `UserId`. Sensitive property names (`Logging:Masking:PropertyNames`) are written as `***`.
+  `Version`, `UserId`, written by a `Serilog.Expressions` template rather than the compact JSON
+  formatter, because compact JSON omits `@l` for Information and every line needs a level. Sensitive property names (`Logging:Masking:PropertyNames`) are written as `***`.
   Bodies and headers are never logged.
 - **Traces**: OpenTelemetry with ASP.NET Core, HttpClient and Npgsql spans in one trace. OTLP export
   only when `OpenTelemetry:OtlpEndpoint` is set; `docker compose --profile tracing up -d` starts a

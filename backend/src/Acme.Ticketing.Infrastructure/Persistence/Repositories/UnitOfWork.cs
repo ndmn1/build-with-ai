@@ -20,7 +20,7 @@ public sealed class UnitOfWork(TicketingDbContext dbContext) : IUnitOfWork
         catch (DbUpdateConcurrencyException ex)
         {
             var resource = ex.Entries.Count > 0 ? ex.Entries[0].Metadata.ClrType.Name.ToLowerInvariant() : "resource";
-            throw new ConflictException(ConflictException.StaleVersionDetail(resource), ex);
+            throw ConflictException.ConcurrentChange(resource, ex);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
@@ -31,4 +31,6 @@ public sealed class UnitOfWork(TicketingDbContext dbContext) : IUnitOfWork
             throw new ConflictException("The change breaks a data rule enforced by the database.", ex);
         }
     }
+
+    public void DiscardChanges() => dbContext.ChangeTracker.Clear();
 }

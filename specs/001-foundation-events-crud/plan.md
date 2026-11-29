@@ -25,7 +25,7 @@ organizer is a configured default, and feature 002 only swaps the `ITenantContex
 
 **Language/Version**: C# 14 / .NET 10 (LTS), SDK pinned in `global.json` (`10.0.100`, `rollForward: latestFeature`)
 
-**Primary Dependencies**: ASP.NET Core 10 (controllers), Asp.Versioning.Mvc (+ApiExplorer), Swashbuckle.AspNetCore, FluentValidation (+DependencyInjectionExtensions), Riok.Mapperly, EF Core 10 + Npgsql.EntityFrameworkCore.PostgreSQL + EFCore.NamingConventions, Serilog.AspNetCore (+ formatting/compact), OpenTelemetry (.Extensions.Hosting, .Instrumentation.AspNetCore/.Http/.Runtime, .Exporter.OpenTelemetryProtocol, Npgsql.OpenTelemetry), Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore
+**Primary Dependencies**: ASP.NET Core 10 (controllers), Asp.Versioning.Mvc (+ApiExplorer), Swashbuckle.AspNetCore, FluentValidation (+DependencyInjectionExtensions), Riok.Mapperly, EF Core 10 + Npgsql.EntityFrameworkCore.PostgreSQL + EFCore.NamingConventions, Serilog.AspNetCore (+ Serilog.Expressions for the JSON line template, research R12), OpenTelemetry (.Extensions.Hosting, .Instrumentation.AspNetCore/.Http/.Runtime, .Exporter.OpenTelemetryProtocol, Npgsql.OpenTelemetry), Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore
 
 **Storage**: PostgreSQL 18 (provider chosen by configuration; only PostgreSQL implemented in 001), via EF Core migrations
 

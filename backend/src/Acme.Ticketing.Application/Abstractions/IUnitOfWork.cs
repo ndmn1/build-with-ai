@@ -7,4 +7,10 @@ namespace Acme.Ticketing.Application.Abstractions;
 public interface IUnitOfWork
 {
     Task<int> SaveChangesAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Forgets every pending change and loaded entity, so the next read sees the current data. Used to
+    /// retry after a save lost a race (see <see cref="Common.ConflictException.IsConcurrentChange"/>).
+    /// </summary>
+    void DiscardChanges();
 }

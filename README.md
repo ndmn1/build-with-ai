@@ -100,7 +100,9 @@ migration bundle instead.
 ## Logs and traces
 
 Development writes readable text logs. Every other environment writes one JSON object per line with
-`@t`, `@l`, `@m`, `TraceId`, `CorrelationId`, `Environment`, `Version` and `UserId`. This line is
+`@t`, `@l`, `@m`, `TraceId`, `CorrelationId`, `Environment`, `Version` and `UserId`. The JSON comes
+from a `Serilog.Expressions` template (`LoggingSetup.JsonTemplate`) instead of the compact JSON
+formatter, because compact JSON leaves out `@l` for Information and every line needs a level. This line is
 from the container image running with `ASPNETCORE_ENVIRONMENT=Staging`, after
 `curl -H "X-Correlation-ID: demo-123" http://localhost:5081/api/v1/nope`:
 

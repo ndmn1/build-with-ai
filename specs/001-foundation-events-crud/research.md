@@ -89,7 +89,11 @@ introduces an alternative to an Effective Answer.
   `ConflictException`) and also sets it as the token's original value, so a race between two
   requests holding the same version ends in `DbUpdateConcurrencyException` → 409 for the loser.
   A stale or resent update always gets 409 (clarification Q1). `DELETE` takes no version
-  (clarification Q3).
+  (clarification Q3) and ignores concurrent changes (FR-028): its soft-delete save still runs the
+  versioned `UPDATE`, so the version stays monotonic, but when that save loses a race the service
+  discards the pending change (`IUnitOfWork.DiscardChanges`) and starts again from the current row,
+  up to 5 attempts. If the winner was another delete, the reload finds nothing → 404, so racing
+  deletes give 204 + 404 and a delete racing a `PUT` still gives 204.
 - **Rationale**: `D07` = optimistic; `DAT-04` requires 409 on stale update. An app-managed counter
   works on any provider (PostgreSQL `xmin` and SQL Server `rowversion` are provider-specific, which
   `D01`/`DAT-02` forbid outside Infrastructure). A body field keeps the PUT self-contained and maps
@@ -200,8 +204,13 @@ introduces an alternative to an Effective Answer.
     `Activity`, and writes the response header via `OnStarting`. A
     `CorrelationIdDelegatingHandler` is added to all `HttpClient`s through
     `ConfigureHttpClientDefaults` (FR-008; no outbound calls exist yet).
-  - Serilog (`O01`) configured once in the Api layer: console sink, `RenderedCompactJsonFormatter`
-    outside Development, readable text in Development. Enrichers: `Environment`, `Version`
+  - Serilog (`O01`) configured once in the Api layer: console sink, one JSON object per line
+    outside Development, readable text in Development. The JSON is written by a
+    `Serilog.Expressions` `ExpressionTemplate` (`LoggingSetup.JsonTemplate`), not the originally
+    planned `RenderedCompactJsonFormatter`: compact JSON leaves out `@l` for Information events,
+    and `OBS-03` needs the level on every line. The template also names the W3C IDs `TraceId` /
+    `SpanId` instead of compact JSON's `@tr` / `@sp`. `Serilog.Formatting.Compact` is not referenced
+    directly (it only arrives transitively through `Serilog.AspNetCore`). Enrichers: `Environment`, `Version`
     (assembly informational version), `UserId` (from `ICurrentUser`), plus `TraceId`/`SpanId`
     (Serilog 4 captures them from `Activity`). `Microsoft.*` and `System.*` overridden to Warning.
     `Microsoft.Hosting.Lifetime` stays at Information.
