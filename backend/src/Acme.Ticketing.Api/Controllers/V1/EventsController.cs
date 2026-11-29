@@ -26,6 +26,13 @@ public sealed class EventsController(IEventService events) : ControllerBase
         return CreatedAtAction(nameof(Get), new { id = created.Id, version = RequestedVersion() }, created);
     }
 
+    /// <summary>Lists events: paged, filtered and sorted. Paging is returned in <c>meta</c>.</summary>
+    [HttpGet]
+    [AllowedQueryParameters("page", "pageSize", "title", "startsFrom", "startsTo", "sort")]
+    [ProducesResponseType<Envelope<IReadOnlyList<EventResponse>>>(StatusCodes.Status200OK)]
+    public async Task<IActionResult> List([FromQuery] ListEventsRequest request, CancellationToken cancellationToken) =>
+        Ok(await events.ListAsync(request.ToQuery(), cancellationToken));
+
     /// <summary>Gets one event by its ID.</summary>
     [HttpGet("{id:guid}")]
     [ProducesResponseType<Envelope<EventResponse>>(StatusCodes.Status200OK)]

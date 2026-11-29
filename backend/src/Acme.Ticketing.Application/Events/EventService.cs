@@ -10,6 +10,8 @@ public interface IEventService
     Task<EventResponse> CreateAsync(CreateEventCommand command, CancellationToken cancellationToken);
 
     Task<EventResponse> GetAsync(Guid id, CancellationToken cancellationToken);
+
+    Task<PagedResult<EventResponse>> ListAsync(ListEventsQuery query, CancellationToken cancellationToken);
 }
 
 public sealed class EventService(IEventRepository events, IUnitOfWork unitOfWork, TimeProvider clock) : IEventService
@@ -28,6 +30,14 @@ public sealed class EventService(IEventRepository events, IUnitOfWork unitOfWork
 
     public async Task<EventResponse> GetAsync(Guid id, CancellationToken cancellationToken) =>
         (await FindAsync(id, cancellationToken)).ToResponse();
+
+    public async Task<PagedResult<EventResponse>> ListAsync(ListEventsQuery query, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+
+        var (items, totalCount) = await events.SearchAsync(query, cancellationToken);
+        return new PagedResult<EventResponse>([.. items.Select(e => e.ToResponse())], query.Page, query.PageSize, totalCount);
+    }
 
     private async Task<Event> FindAsync(Guid id, CancellationToken cancellationToken) =>
         await events.GetByIdAsync(id, cancellationToken) ?? throw NotFoundException.For(Resource, id);
