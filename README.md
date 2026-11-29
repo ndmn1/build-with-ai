@@ -89,6 +89,10 @@ dotnet ef database update --project src/Acme.Ticketing.Infrastructure --startup-
 dotnet ef migrations bundle --project src/Acme.Ticketing.Infrastructure --startup-project src/Acme.Ticketing.Api --output efbundle
 ```
 
+Building a bundle restores the projects for your machine's runtime and records it in the
+`packages.lock.json` files. Don't commit that change: run `git checkout -- "*packages.lock.json"`
+afterwards, or the locked restore in CI and in the Dockerfile fails with `NU1004`.
+
 Development applies pending migrations at startup (`Database:ApplyMigrationsOnStartup=true` in
 `appsettings.Development.json`). Production refuses to start with that setting on: deployments run the
 migration bundle instead.
