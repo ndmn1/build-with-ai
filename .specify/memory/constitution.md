@@ -1,46 +1,15 @@
-<!--
-Sync Impact Report
-==================
-Version change: (template, unversioned) → 1.0.0
-Bump rationale: initial ratification; every template placeholder replaced with project content.
-
-Principles (template slot → new title):
-- PRINCIPLE_1 → I. Clean Architecture & One Composition Root
-- PRINCIPLE_2 → II. Tenant Isolation (NON-NEGOTIABLE)
-- PRINCIPLE_3 → III. Secure by Default
-- PRINCIPLE_4 → IV. Audit Trail & Data Integrity
-- PRINCIPLE_5 → V. Uniform API Contract
-- added       → VI. Observable & Resilient Operations
-- added       → VII. Verified Quality & Delivery
-
-Added sections:
-- Technology Stack & Effective Configuration (was SECTION_2)
-- Scope, Phasing & Delivery Workflow (was SECTION_3)
-- Governance (filled)
-
-Removed sections: none.
-
-Coverage: all 54 checklist items with "Applies?: Yes" are mapped to exactly one principle.
-Deferred: INT-02, INT-04, INT-05, INT-06, INT-07, SEC-03 (Phase 2); TST-06, OPS-01..03 (Phase 3).
-Not applicable: API-16 (API09 = Code-first).
-
-Dependent templates: not modified by this command (they read the constitution at runtime).
-- .specify/templates/plan-template.md "Constitution Check" gate: reads principles I–VII ✅
-- .specify/templates/spec-template.md / tasks-template.md: no change needed ✅
-
-Follow-up TODOs: none.
-This comment is scratch material for review; remove it before committing.
--->
-
 # Acme.Ticketing Constitution
 
 Acme.Ticketing is a multi-tenant event ticketing SaaS at MVP stage (`P01`–`P04`). Organizers
 (tenants) create events, venues and ticket types and sell tickets; attendees buy tickets and
-receive QR-code tickets; door staff and scanner apps check attendees in.
+receive QR-code tickets; door staff and scanner apps check attendees in. The repository holds the
+backend API and, from feature 008, three frontend apps (`FE01`): an organizer portal, an attendee
+storefront and a door check-in app.
 
-This constitution is derived from two sources of truth: [configuration.md](../../configuration.md)
-(the **Effective Answer** column only) and
-[backend-scaffold-checklist.md](../../backend-scaffold-checklist.md) (the `Applies?` column). If
+This constitution is derived from these sources of truth: [configuration.md](../../configuration.md)
+(the **Effective Answer** column only),
+[backend-scaffold-checklist.md](../../backend-scaffold-checklist.md) and
+[frontend-scaffold-checklist.md](../../frontend-scaffold-checklist.md) (the `Applies?` column). If
 this document disagrees with them, they win and this document MUST be amended.
 
 **ID convention.** Configuration IDs have no hyphen (`A01`, `API03`, `I04`). Checklist IDs have a
@@ -57,8 +26,11 @@ hyphen (`CB-03`, `API-05`, `SEC-06`). Both are cited unchanged. Note that `API05
   Domain. Domain MUST NOT reference any framework, ORM, database or cloud package.
 - Each layer MUST expose exactly one `Add<Layer>()` registration method. `Program.cs` MUST only
   call these methods and MUST contain no individual service registrations (`CB-03`).
-- Request DTO → command → entity → response DTO mapping MUST use a source-generated mapper
-  (`A03`). Domain entities MUST NOT appear in API responses or OpenAPI schemas (`API-08`).
+- Request DTO → command and entity → response DTO mapping MUST use a source-generated mapper
+  (`A03`). Command → entity MUST go through the entity's domain factory or behaviour methods
+  (for example `Event.Create(...)`, `event.Update(...)`), so domain invariants are always
+  enforced. A generated mapper MUST NOT construct or mutate domain entities directly. Domain
+  entities MUST NOT appear in API responses or OpenAPI schemas (`API-08`).
 - The database provider is chosen by configuration (`D01` provider-neutral, PostgreSQL by
   default); provider-specific code MUST live only in Infrastructure (`DAT-02`).
 - Cloud SDKs (`B08` AWS-compatible) MUST be used only in Infrastructure behind application
@@ -231,6 +203,46 @@ Covers: `OBS-01`, `OBS-02`, `OBS-03`, `OBS-04`, `OBS-05`, `OBS-06`, `INT-01`, `I
 Covers: `CB-01`, `CB-04`, `CB-06`, `CB-07`, `CB-08`, `TST-01`, `TST-02`, `TST-03`, `DEL-01`,
 `DEL-02`, `DEL-05`, `OPS-04`.
 
+### VIII. Frontend Apps
+
+Applies to features 008 onward and to any change under `web/`. Backend-only features mark it N/A.
+
+- The three apps (`FE01`) are Next.js with the App Router and TypeScript in strict mode (`FE02`).
+  They live in this repository under `web/` (`FE03`), as a pnpm workspace (`FE05`): apps in
+  `web/apps/*`, shared code (API client, UI kit, configuration) in `web/packages/*`. The lockfile is
+  committed and the Node LTS version is pinned.
+- The door check-in app is an installable progressive web app that scans QR codes with the device
+  camera (`FE04`).
+- Apps MUST use only the public `/api/v1` contract. They MUST NOT access the database, backend
+  internals or another tenant's data. The API client MUST be generated from the backend OpenAPI
+  document (`FE06`), and CI MUST fail when the committed client is out of date. The client MUST
+  unwrap the `data + meta` envelope and surface ProblemDetails (including field `errors` and
+  `correlationId`) to the UI, matching principle V.
+- Authentication MUST use a backend-for-frontend (`FE07`): the Next.js server runs the OIDC flow
+  against the `I01` provider and holds the tokens, and the browser gets only an httpOnly, Secure,
+  SameSite session cookie. Access or refresh tokens MUST NOT be readable by browser JavaScript or
+  stored in web storage. The tenant still comes only from the validated token on the API side
+  (principle II); the frontend never sends a tenant identifier the API trusts.
+- Client-side server state (caching, refetching, mutations, invalidation) MUST use TanStack Query
+  over the generated client (`FE13`). Components MUST NOT call `fetch` against the API directly.
+  Server Components may load initial data through the BFF.
+- UI is built from one shared UI kit on shadcn/ui + Tailwind CSS (`FE08`).
+- Tests: Vitest + Testing Library for units and components, and Playwright for end-to-end
+  journeys against the API (`FE09`). ESLint + Prettier MUST pass in CI, with lint warnings failing
+  the build (`FE10`).
+- Each app ships as a container image built from Next.js standalone output: multi-stage, minimal
+  pinned base, non-root user, no secrets, tagged with the commit SHA, built only after lint and
+  tests pass (`FE11`, mirroring `DEL-02`).
+- Every app MUST meet WCAG 2.2 AA (`FE12`). Automated axe checks MUST run in the Playwright tests,
+  and a serious or critical violation fails the build.
+
+Covers: `WEB-01`–`WEB-38` from [frontend-scaffold-checklist.md](../../frontend-scaffold-checklist.md)
+(configuration `FE01`–`FE13`). Each `WEB-` item is done only when its How to verify step passes.
+
+*Rationale:* one repository keeps the API and its clients in step, a generated client turns
+contract drift into a build failure, and a backend-for-frontend keeps tokens out of reach of
+browser scripts, which matters for financial and personal data (`SEC02`).
+
 ## Technology Stack & Effective Configuration
 
 Plans MUST take technical choices from these Effective Answers and MUST NOT introduce
@@ -250,6 +262,11 @@ alternatives without amending configuration.md first.
 | Testing & quality | xUnit, NSubstitute, Testcontainers, unit + integration + architecture tests, coverage ≥ 80 % on Domain + Application, `dotnet format`, Roslyn analyzers (`T01`–`T07`) |
 | Delivery | Docker Compose, user secrets + git-ignored `.env`, multi-stage Dockerfile (`DEV01`–`DEV03`) |
 | Security | Financial / regulated data, AWS Secrets Manager, audit trail on (`SEC02`–`SEC04`) |
+| Frontend apps | Organizer portal, attendee storefront, door check-in app (PWA) in `web/` (`FE01`, `FE03`, `FE04`) |
+| Frontend stack | Next.js (App Router) + TypeScript strict, pnpm workspaces, shadcn/ui + Tailwind CSS (`FE02`, `FE05`, `FE08`) |
+| Frontend integration & auth | Client generated from the backend OpenAPI document, TanStack Query for client-side server state; backend-for-frontend with httpOnly session cookie (`FE06`, `FE07`, `FE13`) |
+| Frontend quality & delivery | Vitest + Testing Library + Playwright, ESLint + Prettier, WCAG 2.2 AA with axe, container image from standalone output (`FE09`–`FE12`) |
+| Frontend requirements | `WEB-01`–`WEB-38` in frontend-scaffold-checklist.md, delivered in 008–010 |
 
 Decided but deferred (Phase 2): RabbitMQ (`B02`), in-memory + Redis cache (`B04`), S3-compatible
 storage / MinIO (`B05`), Email + SMS (`B06`), SignalR (`B07`), OAuth2 client credentials (`I03`).
@@ -275,18 +292,25 @@ deployment & migration strategy, `OPS-02` backup & restore, `OPS-03` alerts & ru
 003 Venues + ticket types; 004 Orders (idempotent purchase, seat concurrency, payment sandbox);
 005 Background workers; 006 Check-in; 007 Docs and compliance report.
 
+**Frontend (after 007):** 008 Frontend foundation + organizer portal; 009 Attendee storefront;
+010 Door check-in app. The order between these and Phase 2 is decided when 007 is done. Their
+requirements are the `WEB-` items in frontend-scaffold-checklist.md, scheduled per its Scheduling
+table, and `docs/compliance-report.md` MUST list them once 008 starts.
+
 **Workflow.** Each feature goes through the full Spec Kit cycle: specify → clarify → plan →
 (checklist) → tasks → analyze → implement → converge, repeating implement and converge until
 converged. `spec.md` describes what and why, with no technology. `plan.md` takes its choices from
-the Effective Answers and MUST include a Constitution Check against principles I–VII. The user
+the Effective Answers and MUST include a Constitution Check against principles I–VIII (VIII is N/A
+for backend-only features). The user
 reviews each artifact before the next step, and each step is committed using the commit format
 in CLAUDE.md (enforced by `.githooks/commit-msg`).
 
 ## Governance
 
 - This constitution binds every Spec Kit command and every change in the repository. Where it
-  conflicts with other guidance, it takes precedence, except over configuration.md and
-  backend-scaffold-checklist.md, which are its sources of truth.
+  conflicts with other guidance, it takes precedence, except over configuration.md,
+  backend-scaffold-checklist.md and frontend-scaffold-checklist.md, which are its sources of
+  truth.
 - If the sources and this constitution disagree, work MUST stop and the user MUST be told. The
   constitution is then amended with `/speckit-constitution`; a silent choice between them is not
   allowed.
@@ -297,7 +321,7 @@ in CLAUDE.md (enforced by `.githooks/commit-msg`).
   an item out of Phase 1; MINOR for a new principle, section, or materially expanded guidance;
   PATCH for clarifications and wording.
 - Compliance review: every `plan.md` Constitution Check, `/speckit-analyze` run and code review
-  MUST verify compliance with principles I–VII. Any justified deviation MUST be recorded in the
+  MUST verify compliance with principles I–VIII. Any justified deviation MUST be recorded in the
   plan's Complexity Tracking table. `docs/compliance-report.md` is the running record (`OPS-04`).
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-29 | **Last Amended**: 2026-11-29
+**Version**: 1.1.0 | **Ratified**: 2026-11-29 | **Last Amended**: 2026-11-29

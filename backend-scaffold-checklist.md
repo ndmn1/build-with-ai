@@ -360,7 +360,7 @@ public partial class ProductMapper {
 **Level:** MUST  
 **Triggered by:** Always  
 **Applies?:** Yes  
-**Notes / evidence:** —
+**Notes / evidence:** Request DTO → command and entity → response DTO use the A03 mapper. Command → entity goes through domain factory / behaviour methods (e.g. `Event.Create`, `event.Update`) so invariants are enforced; generated mappers never construct or mutate entities (constitution v1.1.0, principle I).
 
 ---
 

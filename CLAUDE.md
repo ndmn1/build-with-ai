@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A project for building software effectively with AI, using Spec Kit (spec-driven development). The product is **Acme.Ticketing**: a multi-tenant event ticketing SaaS (MVP stage). Organizers (tenants) create events, venues and ticket types and sell tickets; attendees buy tickets; door staff check attendees in.
 
+The repository holds the backend API (C# / ASP.NET Core, in `src/` and `tests/`) and, from feature 008, three Next.js frontend apps in `web/` (`FE01`–`FE03`): an organizer portal, an attendee storefront and a door check-in app.
+
 There is no application code yet. Build, lint and test commands will be added here once feature 001 creates the solution.
 
 ## Sources of truth
@@ -13,20 +15,22 @@ There is no application code yet. Build, lint and test commands will be added he
 | File | Role |
 |---|---|
 | [configuration.md](configuration.md) | The decisions. Use the **Effective Answer** column, never `Default` or `Your Answer` alone. |
-| [backend-scaffold-checklist.md](backend-scaffold-checklist.md) | The 65 requirements, each with a Level, a `Triggered by` condition (referring to configuration IDs) and an `Applies?` status. |
-| [.specify/memory/constitution.md](.specify/memory/constitution.md) | Binding project rules, derived from the two files above. Every Spec Kit command must comply. |
+| [backend-scaffold-checklist.md](backend-scaffold-checklist.md) | The 65 backend requirements, each with a Level, a `Triggered by` condition (referring to configuration IDs) and an `Applies?` status. |
+| [frontend-scaffold-checklist.md](frontend-scaffold-checklist.md) | The 38 frontend requirements (`WEB-01`–`WEB-38`) in the same format, triggered by the `FE` configuration answers. Draft until reviewed. |
+| [.specify/memory/constitution.md](.specify/memory/constitution.md) | Binding project rules, derived from the three files above. Every Spec Kit command must comply. |
 | `specs/NNN-<feature>/` | Per-feature `spec.md`, `plan.md`, `tasks.md`, created by Spec Kit. |
 
-If these disagree, configuration.md and the checklist win. Stop and tell the user, then amend the constitution with `/speckit-constitution`; don't silently pick one. When a configuration answer changes, update its Effective Answer and re-check the `Triggered by` condition of every checklist item that references it.
+If these disagree, configuration.md and the checklists win. Stop and tell the user, then amend the constitution with `/speckit-constitution`; don't silently pick one. When a configuration answer changes, update its Effective Answer and re-check the `Triggered by` condition of every checklist item that references it.
 
 ## Scope
 
-- `Applies?: Yes` (54 items) is **Phase 1**: build and verify these.
+- Backend checklist `Applies?: Yes` (54 items) is **Phase 1**: build and verify these.
 - `Applies?: Deferred (Phase 2)`: INT-02 queue, INT-04 cache, INT-05 object storage, INT-06 notifications, INT-07 real-time, SEC-03 service-to-service auth. Don't implement them yet, but design so each can be added later behind an application interface without reworking existing code. Their configuration answers (RabbitMQ, Redis, MinIO, Email + SMS, SignalR, client credentials) are already decided.
 - `Applies?: Deferred (Phase 3)`: TST-06, OPS-01 to OPS-03. These need a deployed environment; the OPS items may be delivered as docs only.
 - `API-16` is `No`, because the API is code-first (`API09`).
 - An item is done only when its **How to verify** step passes. `OPS-04` requires `docs/compliance-report.md` to list every `Yes` item with result, implementing files and covering tests. Update it as items are completed.
 - Checklist **Example** blocks use the C# / ASP.NET Core baseline, which is the chosen stack.
+- **Frontend (`FE01`–`FE13`)** is in scope after backend feature 007. Its requirements are the `WEB-` items in [frontend-scaffold-checklist.md](frontend-scaffold-checklist.md), delivered in features 008–010 per that file's Scheduling table. Frontend apps use only the public `/api/v1` contract and never reach the database or backend internals. `docs/compliance-report.md` also lists the `WEB-` items once 008 starts.
 
 ## Workflow (Spec Kit)
 
@@ -49,8 +53,11 @@ Planned features:
 | 005 | Background workers |
 | 006 | Check-in |
 | 007 | Docs, compliance report |
+| 008 | Frontend foundation + organizer portal: `web/` workspace, shared UI kit and generated API client, sign-in (backend-for-frontend), events, venues and ticket types management |
+| 009 | Attendee storefront: public event browsing, ticket purchase, my tickets (QR codes) |
+| 010 | Door check-in app: installable web app, camera QR scanning, check-in |
 
-Phase 2 items are added after 007.
+Phase 2 items are added after 007. Frontend features 008–010 also follow 007; the order between them and Phase 2 is decided when 007 is done.
 
 ## Cross-cutting rules that span many files
 
