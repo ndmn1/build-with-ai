@@ -1,6 +1,6 @@
 # 0005. Named query filters for tenant isolation and soft delete
 
-- Status: Accepted
+- Status: Accepted; tenant source amended by [0012](0012-tenant-from-claims-permission-policies-organizers.md) (feature 002)
 - Date: 2026-11-29
 - Feature: 001-foundation-events-crud
 - Related: R8; I04, D05, SEC-06; FR-022, FR-023, FR-040; constitution principle II
@@ -61,9 +61,11 @@ Negative / trade-offs:
 
 For later features:
 
-- Feature 002 replaces the `ITenantContext` and `ICurrentUser` registrations in `AddInfrastructure`
-  with claims-based implementations, and registers the default organizer as a tenant. No data
-  migration is needed for the column.
+- Feature 002 did this: scoped `TenantContext` / `CurrentUser` holders in Application, set from the
+  validated claims, replaced `ConfiguredTenantContext` and `SystemCurrentUser`; the default organizer
+  became a row of the new `organizers` table ([0012](0012-tenant-from-claims-permission-policies-organizers.md)).
+  The column needed no data migration. An audit-trail interceptor now runs before the three above
+  ([0013](0013-audit-trail-interceptor-and-append-only-triggers.md)).
 - New tenant-owned entities implement `ITenantOwned` (and `ISoftDeletable` if required) and get the
   filters and stamping with no extra code. Cache keys, file paths and background jobs must also be
   tenant-scoped (CLAUDE.md cross-cutting rules), which the filters do not cover.
@@ -79,9 +81,7 @@ For later features:
 - [Infrastructure DependencyInjection.cs](../../backend/src/Acme.Ticketing.Infrastructure/DependencyInjection.cs) (interceptor order, tenant and user registrations)
 - [ITenantContext.cs](../../backend/src/Acme.Ticketing.Application/Abstractions/ITenantContext.cs)
 - [ICurrentUser.cs](../../backend/src/Acme.Ticketing.Application/Abstractions/ICurrentUser.cs)
-- [ConfiguredTenantContext.cs](../../backend/src/Acme.Ticketing.Infrastructure/Tenancy/ConfiguredTenantContext.cs)
-- [SystemCurrentUser.cs](../../backend/src/Acme.Ticketing.Infrastructure/Tenancy/SystemCurrentUser.cs)
-- [TenancyOptions.cs](../../backend/src/Acme.Ticketing.Infrastructure/Options/TenancyOptions.cs)
+- [TenantContext.cs](../../backend/src/Acme.Ticketing.Application/Identity/TenantContext.cs) and [CurrentUser.cs](../../backend/src/Acme.Ticketing.Application/Identity/CurrentUser.cs) (feature 002; replaced `ConfiguredTenantContext`, `SystemCurrentUser` and `TenancyOptions`)
 - [EventConfiguration.cs](../../backend/src/Acme.Ticketing.Infrastructure/Persistence/Configurations/EventConfiguration.cs)
 - [DevDataSeeder.cs](../../backend/src/Acme.Ticketing.Infrastructure/Persistence/Seeding/DevDataSeeder.cs)
 - [GetEventTests.cs](../../backend/tests/Acme.Ticketing.IntegrationTests/Events/GetEventTests.cs)

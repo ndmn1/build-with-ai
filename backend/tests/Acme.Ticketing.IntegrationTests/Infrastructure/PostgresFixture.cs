@@ -44,5 +44,7 @@ public sealed class PostgresFixture : IAsyncLifetime
     private sealed class FixedTenant(Guid tenantId) : ITenantContext
     {
         public Guid TenantId => tenantId;
+
+        public bool HasTenant => tenantId != Guid.Empty;
     }
 }

@@ -17,7 +17,7 @@ public sealed class TracingTests
         {
             ConfigureServices = services => services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddInMemoryExporter(exported)),
         });
-        using var client = factory.CreateClient();
+        using var client = factory.CreateClient(TestTokens.DefaultAdmin());
         await factory.ResetDatabaseAsync();
         var id = await TestData.InsertEventAsync(factory.ConnectionString);
         lock (exported)

@@ -38,7 +38,7 @@ dotnet user-secrets set "Database:ConnectionString" \
   "Host=localhost;Port=5432;Database=acme_ticketing;Username=acme;Password=<from .env>;Timeout=5" \
   --project src/Acme.Ticketing.Api
 
-dotnet run --project src/Acme.Ticketing.Api   # Development: applies migrations and seeds sample events
+dotnet run --project src/Acme.Ticketing.Api   # Development: applies migrations, seeds demo organizers and sample events
 ```
 
 `Timeout=5` makes a lost database show up on `/health/ready` within seconds.
@@ -53,6 +53,55 @@ dotnet run --project src/Acme.Ticketing.Api   # Development: applies migrations 
 
 [backend/src/Acme.Ticketing.Api/Acme.Ticketing.Api.http](backend/src/Acme.Ticketing.Api/Acme.Ticketing.Api.http) has a
 request for every endpoint and error case. Timestamps in query strings must be URL-encoded (`+` is `%2B`).
+
+## Local credentials
+
+Every `/api/v1` operation needs a JWT bearer token (`/health/*` and the Swagger page don't). Locally,
+`dotnet user-jwts` (part of the .NET SDK) creates them: the first run writes a signing key to your own
+user secrets, and `appsettings.Development.json` already names its issuer (`dotnet-user-jwts`) and the
+audience (`acme-ticketing-api`). Signing keys are refused outside Development and Testing.
+
+From `backend/`, one token per role (organizer IDs are the development seed organizers):
+
+```bash
+DEFAULT=0193f1d2-0000-7000-8000-000000000001     # Default organizer (owns the sample events)
+SECOND=0193f1d2-0000-7000-8000-000000000002      # Second demo organizer
+SUSPENDED=0193f1d2-0000-7000-8000-000000000003   # Suspended demo organizer
+jwt() { dotnet user-jwts create --project src/Acme.Ticketing.Api --audience acme-ticketing-api           --name "$1" --role "$2" --claim tenant_id="$3" --claim "name=$4" --valid-for 8h --output token; }
+ADMIN=$(jwt ada organizer-admin $DEFAULT "Ada Lovelace")
+MANAGER=$(jwt max event-manager $DEFAULT "Max Manager")
+DOOR=$(jwt dora door-staff $DEFAULT "Dora Door")
+OTHER=$(jwt bob organizer-admin $SECOND "Bob Other")
+
+curl -H "Authorization: Bearer $ADMIN" http://localhost:5080/api/v1/events
+```
+
+In Swagger UI (<http://localhost:5080/swagger>) click **Authorize**, paste a token (without `Bearer `),
+and "Try it out" sends it. In [Acme.Ticketing.Api.http](backend/src/Acme.Ticketing.Api/Acme.Ticketing.Api.http),
+set `@token`.
+
+The service reads these claims; their names are settings (`Identity:Claims:*`) because identity
+providers name them differently. Email claims are never read.
+
+| Purpose | Setting | Default claim | Rule |
+|---|---|---|---|
+| User identifier | `Identity:Claims:UserId` | `sub` (`--name`) | required, 1–100 characters; recorded as `createdBy` / `updatedBy` |
+| Display name | `Identity:Claims:DisplayName` | `name` | optional |
+| Organizer | `Identity:Claims:Tenant` | `tenant_id` | exactly one GUID on the organizer list |
+| Roles | `Identity:Claims:Roles` | `role` (`--role`) | zero or more; unknown roles are ignored |
+
+Each operation needs one permission; roles grant permissions (several roles give the union; a token
+with no known role can do nothing). The table lives in code only in `RolePermissions`.
+
+| Operation | Permission | `organizer-admin` | `event-manager` | `door-staff` |
+|---|---|---|---|---|
+| `GET /api/v1/events`, `GET /api/v1/events/{id}` | `events:read` | ✓ | ✓ | ✓ |
+| `POST /api/v1/events`, `PUT` / `DELETE /api/v1/events/{id}` | `events:write` | ✓ | ✓ | |
+| `GET /api/v1/audit-records` | `audit:read` | ✓ | | |
+
+Refusals come in this order: no or invalid token → `401`; over the rate limit → `429`; missing
+permission, or the organizer is unknown or suspended → `403` (before validation, so no `400`);
+another organizer's item → `404`.
 
 ## Build, test and checks
 
@@ -137,7 +186,18 @@ service with a message that names the key. Environment variables use `__` as the
 | `Database:Provider` | `PostgreSql` | only `PostgreSql` is supported | no |
 | `Database:ConnectionString` | — (required) | non-empty | **yes**: user secrets locally, a secret store when deployed |
 | `Database:ApplyMigrationsOnStartup` | `false` (`true` in Development) | must be `false` in Production | no |
-| `Tenancy:DefaultTenantId` | value in `appsettings.json` | non-empty GUID | no |
+| `Authentication:Schemes:Bearer:Authority` | — | absolute `https` URI of the identity provider; **required outside Development and Testing** | no |
+| `Authentication:Schemes:Bearer:ValidAudiences` | `["acme-ticketing-api"]` | at least one non-empty value | no |
+| `Authentication:Schemes:Bearer:ValidIssuer` | from the provider's metadata (`dotnet-user-jwts` in Development) | — | no |
+| `Authentication:Schemes:Bearer:RequireHttpsMetadata` | `true` | must be `true` outside Development and Testing | no |
+| `Authentication:Schemes:Bearer:SigningKeys` | — | **refused outside Development and Testing**; written by `dotnet user-jwts` | **yes**: user secrets only |
+| `Identity:Claims:UserId` / `DisplayName` / `Tenant` / `Roles` | `sub` / `name` / `tenant_id` / `role` | non-empty claim names | no |
+| `Identity:ClockSkewSeconds` | `60` | 0 – 300 | no |
+| `RateLimiting:Authenticated:PermitLimit` / `WindowSeconds` | `100` / `60` | 1 – 100 000 / 1 – 3 600; per signed-in user | no |
+| `RateLimiting:Anonymous:PermitLimit` / `WindowSeconds` | `30` / `60` | 1 – 100 000 / 1 – 3 600; per address, for no or a rejected credential | no |
+| `Cors:AllowedOrigins` | `[]` (no browser origin) | bare `http`/`https` origins (`https://portal.acme.example`, no path or trailing slash), or `*` | no |
+| `Cors:AllowCredentials` | `false` | `true` together with `*` stops startup | no |
+| `Cors:PreflightMaxAgeSeconds` | `600` | 0 – 86 400 | no |
 | `RequestLimits:MaxRequestBodySizeBytes` | `1048576` | 1 024 – 104 857 600 | no |
 | `RequestLimits:TimeoutSeconds` | `30` | 1 – 300 | no |
 | `ApiDocs:Enabled` | `false` (docs are always on in Development) | — | no |
@@ -149,6 +209,21 @@ service with a message that names the key. Environment variables use `__` as the
 | `HttpsRedirection:HttpsPort` | — | 1 – 65 535 | no |
 | `Logging:Masking:PropertyNames` | Password, Secret, Token, Authorization, Cookie, Email, Phone, CardNumber | — | no |
 | `Serilog:*` | set in code | overrides allowed | no |
+
+`Tenancy:DefaultTenantId` was removed in feature 002: the organizer now comes from the credential's
+`tenant_id` claim, and a leftover value is ignored. Organizers live in the `organizers` table; add,
+rename, suspend and reactivate them with the SQL in [docs/operations/organizers.md](docs/operations/organizers.md).
+Rate-limit and CORS changes apply on restart. Avoid `Cors:AllowedOrigins: ["*"]`: list the websites
+instead (the frontends call the API through their own server, so the default empty list is usually right).
+
+A deployed environment needs at least:
+
+```text
+Authentication__Schemes__Bearer__Authority=https://login.example.com/realms/acme
+Authentication__Schemes__Bearer__ValidAudiences__0=acme-ticketing-api
+Identity__Claims__Roles=roles                     # if the provider names the role claim differently
+Cors__AllowedOrigins__0=https://portal.acme.example   # only if a browser calls the API directly
+```
 
 Docker Compose reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` and `POSTGRES_PORT` from
 `.env`. No secret is stored in source, `appsettings*.json` or the Dockerfile.

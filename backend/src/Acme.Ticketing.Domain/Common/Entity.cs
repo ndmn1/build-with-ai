@@ -11,6 +11,15 @@ public abstract class Entity
         Id = Guid.CreateVersion7();
     }
 
+    /// <summary>
+    /// For an identity assigned outside the service, such as an organizer whose ID is the identity
+    /// provider's <c>tenant_id</c> value (data-model.md "Organizer", the justified <c>D04</c> deviation).
+    /// </summary>
+    protected Entity(Guid id)
+    {
+        Id = id;
+    }
+
     public Guid Id { get; private set; }
 
     public long Version { get; private set; }

@@ -5,7 +5,9 @@ using Npgsql;
 namespace Acme.Ticketing.IntegrationTests.Performance;
 
 /// <summary>
-/// SC-005: with 10 000 events stored, p95 of list and get-by-ID stays under 1 s on a developer machine.
+/// SC-005 / SC-107: with 10 000 events stored, p95 of list and get-by-ID stays under 1 s on a developer machine,
+/// including token validation, the organizer check and the tenant filter (every request carries the default
+/// <c>organizer-admin</c> token of <see cref="IntegrationTestBase.Client"/>).
 /// Excluded from CI (shared runners vary); run with <c>dotnet test --filter "Category=Performance"</c>.
 /// </summary>
 [Trait("Category", "Performance")]
@@ -51,7 +53,7 @@ public sealed class EventsPerformanceTests(ApiFactory factory) : IntegrationTest
         var listP95 = Percentile95(listTimes);
         var getP95 = Percentile95(getTimes);
         TestContext.Current.TestOutputHelper?.WriteLine(
-            $"SC-005 with {EventCount} events: list p95 = {listP95.TotalMilliseconds:F1} ms, get p95 = {getP95.TotalMilliseconds:F1} ms");
+            $"SC-005/SC-107 with {EventCount} events: list p95 = {listP95.TotalMilliseconds:F1} ms, get p95 = {getP95.TotalMilliseconds:F1} ms");
 
         listP95.ShouldBeLessThan(Target);
         getP95.ShouldBeLessThan(Target);

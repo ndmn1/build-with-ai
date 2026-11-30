@@ -1,0 +1,77 @@
+using System.Globalization;
+using System.Threading.RateLimiting;
+using Acme.Ticketing.Application.Identity;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Extensions.Options;
+
+namespace Acme.Ticketing.Api.Security;
+
+/// <summary>
+/// Overuse protection (API-11, FR-119–FR-121; research R32): one global, partitioned fixed-window limiter. A
+/// signed-in user is counted under <c>user:&lt;id&gt;</c>; a request without a valid credential under
+/// <c>ip:&lt;address&gt;</c>, so guessing credentials is limited too. The partition key is the seam for a shared
+/// (Redis) limiter in Phase 2 (INT-04). Counters are per instance.
+/// </summary>
+public static class RateLimitingSetup
+{
+    public const string TooManyRequestsType = "https://tools.ietf.org/html/rfc6585#section-4";
+
+    public static IServiceCollection AddApiRateLimiting(this IServiceCollection services)
+    {
+        services.AddOptions<RateLimitingOptions>().BindConfiguration(RateLimitingOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<RateLimitingOptions>, RateLimitingOptionsValidator>();
+
+        services.AddRateLimiter(_ => { });
+        services.AddOptions<RateLimiterOptions>()
+            .Configure<IOptions<RateLimitingOptions>>((limiter, settings) =>
+            {
+                var authenticated = WindowOptions(settings.Value.Authenticated);
+                var anonymous = WindowOptions(settings.Value.Anonymous);
+
+                limiter.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+                limiter.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+                    context.RequestServices.GetRequiredService<CurrentUser>() is { IsSet: true } user
+                        ? RateLimitPartition.GetFixedWindowLimiter($"user:{user.UserId}", _ => authenticated)
+                        : RateLimitPartition.GetFixedWindowLimiter($"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}", _ => anonymous));
+                limiter.OnRejected = (rejected, _) => WriteRejectionAsync(rejected, settings.Value);
+            });
+
+        return services;
+    }
+
+    private static FixedWindowRateLimiterOptions WindowOptions(RateLimitWindow window) => new()
+    {
+        PermitLimit = window.PermitLimit,
+        Window = TimeSpan.FromSeconds(window.WindowSeconds),
+        QueueLimit = 0,
+        AutoReplenishment = true,
+    };
+
+    /// <summary>429 with <c>Retry-After</c> in whole seconds and the standard ProblemDetails body (FR-120, API-06).</summary>
+    private static async ValueTask WriteRejectionAsync(OnRejectedContext rejected, RateLimitingOptions settings)
+    {
+        var http = rejected.HttpContext;
+        var fallback = http.RequestServices.GetRequiredService<CurrentUser>().IsSet
+            ? settings.Authenticated.WindowSeconds
+            : settings.Anonymous.WindowSeconds;
+        var seconds = rejected.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter)
+            ? Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds))
+            : fallback;
+
+        http.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        http.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+
+        var problems = http.RequestServices.GetRequiredService<IProblemDetailsService>();
+        await problems.WriteAsync(new ProblemDetailsContext
+        {
+            HttpContext = http,
+            ProblemDetails =
+            {
+                Status = StatusCodes.Status429TooManyRequests,
+                Type = TooManyRequestsType,
+                Title = "Too many requests",
+                Detail = $"Rate limit exceeded. Retry after {seconds} seconds.",
+            },
+        });
+    }
+}

@@ -10,7 +10,7 @@ public sealed class HealthCheckTests(ApiFactory factory) : IntegrationTestBase(f
     [Fact]
     public async Task Live_returns_200_healthy_without_an_envelope()
     {
-        var response = await Client.GetAsync("/health/live");
+        var response = await AnonymousClient.GetAsync("/health/live");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await response.Content.ReadAsStringAsync()).ShouldBe("Healthy");
@@ -19,7 +19,7 @@ public sealed class HealthCheckTests(ApiFactory factory) : IntegrationTestBase(f
     [Fact]
     public async Task Ready_returns_200_when_the_database_is_up()
     {
-        var response = await Client.GetAsync("/health/ready");
+        var response = await AnonymousClient.GetAsync("/health/ready");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await response.Content.ReadAsStringAsync()).ShouldBe("Healthy");
@@ -33,7 +33,7 @@ public sealed class HealthCheckTests(ApiFactory factory) : IntegrationTestBase(f
         using var request = new HttpRequestMessage(HttpMethod.Get, "/health/ready");
         request.Headers.Add(ApiFactory.TestRemoteIpHeader, callerIp);
 
-        var response = await Client.SendAsync(request);
+        var response = await AnonymousClient.SendAsync(request);
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         response.Content.Headers.ContentType!.MediaType.ShouldBe("application/json");
@@ -56,7 +56,7 @@ public sealed class HealthCheckTests(ApiFactory factory) : IntegrationTestBase(f
             request.Headers.Add(ApiFactory.TestRemoteIpHeader, callerIp);
         }
 
-        var response = await Client.SendAsync(request);
+        var response = await AnonymousClient.SendAsync(request);
 
         response.Content.Headers.ContentType!.MediaType.ShouldBe("text/plain");
         (await response.Content.ReadAsStringAsync()).ShouldBe("Healthy");

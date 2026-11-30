@@ -10,10 +10,10 @@ are recorded as ADRs in [adr/](adr/README.md), and the requirements in
 
 ```mermaid
 flowchart LR
-    Api["Acme.Ticketing.Api<br/>controllers, request DTOs + validators,<br/>middleware, observability"]
-    App["Acme.Ticketing.Application<br/>EventService, commands, responses,<br/>repository and context abstractions"]
-    Dom["Acme.Ticketing.Domain<br/>Event and its rules,<br/>Entity, ITenantOwned, ISoftDeletable"]
-    Inf["Acme.Ticketing.Infrastructure<br/>EF Core + PostgreSQL, migrations,<br/>interceptors, tenancy, seeding"]
+    Api["Acme.Ticketing.Api<br/>controllers, request DTOs + validators,<br/>middleware, security, observability"]
+    App["Acme.Ticketing.Application<br/>EventService, AuditRecordService,<br/>identity holders, roles + permissions,<br/>repository and context abstractions"]
+    Dom["Acme.Ticketing.Domain<br/>Event, Organizer, AuditRecord and their rules,<br/>Entity, ITenantOwned, ISoftDeletable, IAuditable"]
+    Inf["Acme.Ticketing.Infrastructure<br/>EF Core + PostgreSQL, migrations,<br/>interceptors, organizer directory, seeding"]
 
     Api --> App --> Dom
     Inf --> App
@@ -23,13 +23,17 @@ flowchart LR
 
 - **Domain** has no framework or database references. `Event.Create` and `event.Update` are the only
   way to create or change an event, and they enforce its rules (title, description, start, end).
-- **Application** holds use cases (`EventService`) and the interfaces Infrastructure implements:
-  `IRepository<T>`, `IEventRepository`, `IUnitOfWork`, `ITenantContext`, `ICurrentUser`,
-  `ICorrelationContext`.
+  `Organizer` (the tenant) and the append-only `AuditRecord` are created only through their factories.
+- **Application** holds use cases (`EventService`, `AuditRecordService`), the identity model
+  (`Permissions`, `Roles`, `RolePermissions`, and the scoped `TenantContext` / `CurrentUser` holders) and
+  the interfaces Infrastructure implements: `IRepository<T>`, `IEventRepository`, `IAuditRecordReader`,
+  `IOrganizerDirectory`, `IUnitOfWork`, `ITenantContext`, `ICurrentUser`, `ICorrelationContext`.
 - **Infrastructure** implements them with EF Core and PostgreSQL. Provider-specific code (Npgsql,
   PostgreSQL error codes, Npgsql tracing) lives only here.
 - **Api** is the HTTP boundary: request DTOs and FluentValidation validators, Mapperly mapping to
-  commands, controllers, middleware, logging, tracing, health and OpenAPI.
+  commands, controllers, middleware, logging, tracing, health and OpenAPI, and everything HTTP-specific
+  about security in `Security/`: JWT bearer, the request-identity middleware, permission and
+  active-organizer policies, the rate limiter and CORS.
 
 Each layer has one composition root: `AddApplication()`, `AddInfrastructure(configuration)`,
 `AddApi()` / `UseApi()`. [Program.cs](../backend/src/Acme.Ticketing.Api/Program.cs) calls only those. The
@@ -51,15 +55,30 @@ flowchart TD
     G[Status code pages<br/>ProblemDetails for 404/405/504 without a body] --> H
     H[HSTS + HTTPS redirection<br/>outside Development] --> I
     I[Swagger<br/>Development or ApiDocs:Enabled] --> J
-    J[Routing] --> K
+    J[Routing] --> CO
+    CO[CORS<br/>answers preflights; headers only for Cors:AllowedOrigins] --> AN
+    AN[Authentication<br/>JWT bearer; a bad token leaves the user anonymous] --> RI
+    RI[RequestIdentityMiddleware<br/>claims → CurrentUser, TenantContext] --> RL
+    RL[Rate limiter<br/>user:&lt;sub&gt; or ip:&lt;address&gt;; 429 + Retry-After] --> K
     K[RequestBodyLimitMiddleware<br/>413 over the limit; endpoint override] --> L
-    L[Request timeouts<br/>504 after RequestLimits:TimeoutSeconds] --> M
+    L[Request timeouts<br/>504 after RequestLimits:TimeoutSeconds] --> AZ
+    AZ[Authorization<br/>401 no user; 403 missing permission or inactive organizer] --> M
     M[Controllers:<br/>allowed-query filter → model binding → validation filter → action → envelope filter]
 ```
 
 Body-limit and timeout middleware run after routing so `[RequestSizeLimit]` and `[RequestTimeout]` on
-an endpoint override the defaults. Feature 002 adds authentication and authorization after the
-timeouts.
+an endpoint override the defaults. The security steps are ordered so that (FR-112, research R27, R32,
+R33):
+
+- CORS answers a preflight from any origin before anything can refuse, count or log it;
+- authentication runs before the limiter, so valid users get their own partition while rejected
+  tokens are counted under their address;
+- the limiter runs before authorization, so anonymous floods are cut before 401 work and before the
+  organizer lookup;
+- authorization runs before MVC, so a refusal (401/403) comes before model binding, validation and
+  data access, and another organizer's item is then a 404 from the tenant filter.
+
+`/health/live` and `/health/ready` are `AllowAnonymous` and `DisableRateLimiting`.
 
 ### Responses and errors
 
@@ -74,16 +93,29 @@ timeouts.
   exceptions, by `ErrorResponseLoggingMiddleware` for everything else. Framework events that would
   duplicate them are lowered (EF Core command errors, the timeout middleware's warning).
 
-## Tenancy and soft delete
+## Identity, tenancy and soft delete
 
 ```mermaid
 flowchart LR
-    Req[Request] --> TC[ITenantContext<br/>001: Tenancy:DefaultTenantId<br/>002: token claim]
+    Tok[Validated JWT<br/>sub, name, tenant_id, role] --> RI[RequestIdentityMiddleware]
+    RI --> CU[CurrentUser<br/>actor id + display name]
+    RI --> TC[TenantContext<br/>exactly one GUID, else unset]
+    TC --> AO[ActiveOrganizerHandler<br/>organizers row must be Active]
+    Tok --> PH[PermissionHandler<br/>RolePermissions.For roles]
     TC --> F1["Named query filter 'Tenant'<br/>TenantId == current tenant"]
     TC --> I1[TenantStampingInterceptor<br/>stamps TenantId on insert,<br/>never changes it]
     F2["Named query filter 'SoftDelete'<br/>!IsDeleted"]
     F1 & F2 --> Q[Every EF Core query]
 ```
+
+- The organizer comes only from the validated `tenant_id` claim; headers, query, route and body are
+  never read. Reading `TenantId` before it is set throws, so a query never runs unscoped.
+- Each operation names one permission (`events:read`, `events:write`, `audit:read`) with
+  `[Authorize(Policy = ...)]`; the policy also requires the organizer to be on the `organizers` list and
+  active. The role table exists only in `RolePermissions` ([0012](adr/0012-tenant-from-claims-permission-policies-organizers.md)).
+- **Work outside a request** (the development seeder now, background workers in 005) creates a scope per
+  organizer and calls `TenantContext.Use(organizerId)` before touching data; the actor stays `system`
+  unless it calls `CurrentUser.Use`, and the correlation ID is a generated UUID v7.
 
 - Every `ITenantOwned` entity gets the `Tenant` filter and every `ISoftDeletable` entity the
   `SoftDelete` filter ([TicketingDbContext.cs](../backend/src/Acme.Ticketing.Infrastructure/Persistence/TicketingDbContext.cs)).
@@ -91,9 +123,34 @@ flowchart LR
 - The tenant never comes from the request. Another organizer's event, a deleted event and an unknown
   ID all return 404.
 - Delete marks the entity for removal; `SoftDeleteInterceptor` turns that into an update that sets
-  `IsDeleted`, `DeletedAt` and `DeletedBy`. Interceptors run in this order: soft delete → tenant
-  stamping → audit and version.
-- In feature 002 only the `ITenantContext` and `ICurrentUser` registrations change.
+  `IsDeleted`, `DeletedAt` and `DeletedBy`. Interceptors run in this order: audit trail → soft delete →
+  tenant stamping → version and actor stamps.
+
+## Audit trail write path
+
+```mermaid
+sequenceDiagram
+    participant S as EventService
+    participant U as UnitOfWork / DbContext
+    participant A as AuditTrailInterceptor
+    participant O as Soft delete, tenant, version interceptors
+    participant D as PostgreSQL
+    S->>U: Add / Update / Remove(event)
+    S->>U: SaveChangesAsync
+    U->>A: SavingChanges
+    A->>U: add AuditRecord (event.created / updated + changes / deleted)
+    U->>O: SavingChanges (stamp tenant, version, actor on both)
+    U->>D: one transaction: the change + its audit row
+    D-->>U: commit, or roll back both
+```
+
+- Every `IAuditable` entity gets one record per create, update and delete, with the actor from
+  `CurrentUser`, the time from `TimeProvider` and the request's correlation ID. Refused requests never
+  reach `SaveChanges`, so they write nothing; a lost race rolls back its record with its change
+  ([0013](adr/0013-audit-trail-interceptor-and-append-only-triggers.md)).
+- `audit_records` is append-only: the interceptor refuses a tracked update or delete, and PostgreSQL
+  triggers refuse `UPDATE`, `DELETE` and `TRUNCATE` for every role. Organizer administrators read it
+  through `GET /api/v1/audit-records` (`audit:read`).
 
 ## Optimistic concurrency
 
@@ -149,7 +206,16 @@ Phase 2 items (queue, cache, object storage, notifications, real-time, service-t
 built yet. Each will be added the same way the database was: an interface in
 `Application/Abstractions`, an implementation in Infrastructure registered in `AddInfrastructure`,
 with no change to Domain or to existing use cases. `ICorrelationContext` is the value message
-publishers will forward.
+publishers will forward. Feature 002 leaves three more seams:
+
+- **Cache (`INT-04`)**: a cached decorator of `IOrganizerDirectory`, invalidated on suspension so it
+  keeps "next request" semantics; the rate limiter's partition key function, for a shared Redis-backed
+  limiter instead of per-instance counters.
+- **Service-to-service auth (`SEC-03`)**: permission policies don't care where a permission comes from,
+  so a handler that maps client-credentials scopes to the same `Permissions` sits next to
+  `PermissionHandler`.
+- **Audited actions that are not CRUD** (refunds, price changes): an Application `IAuditTrail.Record(...)`
+  that adds an `AuditRecord.Create(...)` to the current unit of work.
 
 ## Delivery
 

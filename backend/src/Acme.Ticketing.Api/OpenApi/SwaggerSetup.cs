@@ -9,7 +9,7 @@ namespace Acme.Ticketing.Api.OpenApi;
 /// <summary>
 /// The published, code-first API contract (API-03, research R11): one OpenAPI document per API version,
 /// Swagger UI at <c>/swagger</c> with a version drop-down, ProblemDetails error responses on every
-/// operation and a <c>Bearer</c> scheme that is defined but not yet applied (feature 002 applies it).
+/// operation and the <c>Bearer</c> scheme applied to every protected operation (feature 002, research R34).
 /// Only served in Development or when <c>ApiDocs:Enabled=true</c>.
 /// </summary>
 public static class SwaggerSetup
@@ -23,6 +23,7 @@ public static class SwaggerSetup
         services.AddSwaggerGen(options =>
         {
             options.OperationFilter<ProblemDetailsOperationFilter>();
+            options.OperationFilter<AuthorizationOperationFilter>();
             options.CustomSchemaIds(SchemaId);
             options.SupportNonNullableReferenceTypes();
             options.AddSecurityDefinition(BearerSchemeName, new OpenApiSecurityScheme
@@ -30,7 +31,8 @@ public static class SwaggerSetup
                 Type = SecuritySchemeType.Http,
                 Scheme = "bearer",
                 BearerFormat = "JWT",
-                Description = "JWT bearer token. Defined for feature 002; no operation requires it yet.",
+                Description = "JWT bearer token from the identity provider. Locally, create one with `dotnet user-jwts create` "
+                    + "(see the README, \"Local credentials\") and paste it here without the `Bearer ` prefix.",
             });
         });
         return services;
@@ -50,6 +52,12 @@ public static class SwaggerSetup
         app.UseSwagger();
         app.UseSwaggerUI(ui =>
         {
+            // Keep a pasted token across page reloads, for local development only.
+            if (app.Environment.IsDevelopment())
+            {
+                ui.EnablePersistAuthorization();
+            }
+
             var provider = app.Services.GetRequiredService<IApiVersionDescriptionProvider>();
             foreach (var description in provider.ApiVersionDescriptions)
             {

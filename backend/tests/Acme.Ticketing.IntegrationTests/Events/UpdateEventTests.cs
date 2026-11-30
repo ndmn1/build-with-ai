@@ -36,8 +36,8 @@ public sealed class UpdateEventTests(ApiFactory factory) : IntegrationTestBase(f
         data["startsAt"]!.GetValue<string>().ShouldBe("2031-05-01T18:00:00Z");
         data["version"]!.GetValue<long>().ShouldBe(2);
         data["createdAt"]!.GetValue<string>().ShouldBe(created["createdAt"]!.GetValue<string>());
-        data["createdBy"]!.GetValue<string>().ShouldBe("system");
-        data["updatedBy"]!.GetValue<string>().ShouldBe("system");
+        data["createdBy"]!.GetValue<string>().ShouldBe(DefaultUserId);
+        data["updatedBy"]!.GetValue<string>().ShouldBe(DefaultUserId);
         DateTimeOffset.Parse(data["updatedAt"]!.GetValue<string>()).ShouldBeGreaterThan(DateTimeOffset.Parse(created["updatedAt"]!.GetValue<string>()));
 
         var fetched = (await ReadJsonAsync(await Client.GetAsync($"/api/v1/events/{id}")))["data"]!;

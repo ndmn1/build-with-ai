@@ -1,11 +1,12 @@
 using Acme.Ticketing.Application.Abstractions;
+using Acme.Ticketing.Application.Audit;
 using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Infrastructure.Options;
 using Acme.Ticketing.Infrastructure.Persistence;
 using Acme.Ticketing.Infrastructure.Persistence.Interceptors;
+using Acme.Ticketing.Infrastructure.Persistence.Organizers;
 using Acme.Ticketing.Infrastructure.Persistence.Repositories;
 using Acme.Ticketing.Infrastructure.Persistence.Seeding;
-using Acme.Ticketing.Infrastructure.Tenancy;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
@@ -37,17 +38,10 @@ public static class DependencyInjection
             .ValidateDataAnnotations()
             .ValidateOnStart();
         services.AddSingleton<IValidateOptions<DatabaseOptions>, DatabaseOptionsValidator>();
-        services.AddOptions<TenancyOptions>()
-            .Bind(configuration.GetSection(TenancyOptions.SectionName))
-            .ValidateOnStart();
-        services.AddSingleton<IValidateOptions<TenancyOptions>, TenancyOptionsValidator>();
 
         services.TryAddSingleton(TimeProvider.System);
 
-        // Feature 002 swaps these two registrations for claims-based implementations (FR-040).
-        services.AddScoped<ITenantContext, ConfiguredTenantContext>();
-        services.AddScoped<ICurrentUser, SystemCurrentUser>();
-
+        services.AddScoped<AuditTrailInterceptor>();
         services.AddScoped<SoftDeleteInterceptor>();
         services.AddScoped<TenantStampingInterceptor>();
         services.AddScoped<AuditVersionInterceptor>();
@@ -55,8 +49,11 @@ public static class DependencyInjection
         {
             options.UseConfiguredProvider(sp.GetRequiredService<IOptions<DatabaseOptions>>().Value);
 
-            // Order matters: soft delete turns a delete into an update before tenant and audit stamping.
+            // Order matters: the audit trail first, while a delete is still a delete, adds its records to the
+            // same save; soft delete then turns a delete into an update; tenant and version/actor stamping
+            // run last, so they stamp the new audit records too (research R29).
             options.AddInterceptors(
+                sp.GetRequiredService<AuditTrailInterceptor>(),
                 sp.GetRequiredService<SoftDeleteInterceptor>(),
                 sp.GetRequiredService<TenantStampingInterceptor>(),
                 sp.GetRequiredService<AuditVersionInterceptor>());
@@ -74,6 +71,8 @@ public static class DependencyInjection
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<IEventRepository, EventRepository>();
+        services.AddScoped<IOrganizerDirectory, OrganizerDirectory>();
+        services.AddScoped<IAuditRecordReader, AuditRecordReader>();
         services.AddScoped<DevDataSeeder>();
 
         services.AddHostedService<DatabaseInitializerHostedService>();

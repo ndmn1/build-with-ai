@@ -1,6 +1,8 @@
 using System.Reflection;
 using Acme.Ticketing.Application.Abstractions;
+using Acme.Ticketing.Domain.Audit;
 using Acme.Ticketing.Domain.Common;
+using Acme.Ticketing.Domain.Organizers;
 using Microsoft.EntityFrameworkCore;
 
 namespace Acme.Ticketing.Infrastructure.Persistence;
@@ -23,6 +25,12 @@ public sealed class TicketingDbContext(DbContextOptions<TicketingDbContext> opti
 
     private static readonly MethodInfo ApplySoftDeleteFilterMethod =
         typeof(TicketingDbContext).GetMethod(nameof(ApplySoftDeleteFilter), BindingFlags.NonPublic | BindingFlags.Static)!;
+
+    /// <summary>The organizer list. Not tenant-scoped: the organizer is the tenant.</summary>
+    public DbSet<Organizer> Organizers => Set<Organizer>();
+
+    /// <summary>Append-only audit records of the current tenant (research R29, R30).</summary>
+    public DbSet<AuditRecord> AuditRecords => Set<AuditRecord>();
 
     /// <summary>Read per query by the tenant filter, so each context instance uses its own tenant.</summary>
     private Guid CurrentTenantId => tenantContext.TenantId;

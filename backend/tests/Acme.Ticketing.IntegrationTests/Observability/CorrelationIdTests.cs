@@ -80,7 +80,7 @@ public sealed class CorrelationIdTests(ApiFactory factory) : IntegrationTestBase
                 .AddHttpClient(TestOnlyController.OutboundClientName)
                 .ConfigurePrimaryHttpMessageHandler(() => stub),
         });
-        using var client = outbound.CreateClient();
+        using var client = outbound.CreateClient(TestTokens.DefaultAdmin());
         using var request = new HttpRequestMessage(HttpMethod.Get, "/api/test/outbound");
         request.Headers.Add(Header, "outbound-7");
 

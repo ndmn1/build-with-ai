@@ -27,6 +27,28 @@ public sealed class DevDataSeederTests(ApiFactory factory) : IntegrationTestBase
     }
 
     [Fact]
+    public async Task Seeding_adds_the_demo_organizers_once_and_keeps_the_events_on_the_default_organizer()
+    {
+        await SeedAsync(Factory);
+        var organizersAfterFirst = await TestData.CountOrganizersAsync(Factory.ConnectionString);
+        await SeedAsync(Factory);
+
+        (await TestData.ReadOrganizerAsync(Factory.ConnectionString, DevDataSeeder.DefaultOrganizerId)).ShouldBe(("Default organizer", "Active"));
+        (await TestData.ReadOrganizerAsync(Factory.ConnectionString, DevDataSeeder.SecondOrganizerId)).ShouldBe(("Second demo organizer", "Active"));
+        (await TestData.ReadOrganizerAsync(Factory.ConnectionString, DevDataSeeder.SuspendedOrganizerId)).ShouldBe(("Suspended demo organizer", "Suspended"));
+        DevDataSeeder.SecondOrganizerId.ShouldBe(Guid.Parse("0193f1d2-0000-7000-8000-000000000002"));
+        DevDataSeeder.SuspendedOrganizerId.ShouldBe(Guid.Parse("0193f1d2-0000-7000-8000-000000000003"));
+
+        // Organizers A and B from the reset, plus the two demo organizers; the second run adds nothing.
+        organizersAfterFirst.ShouldBe(4);
+        (await TestData.CountOrganizersAsync(Factory.ConnectionString)).ShouldBe(4);
+        foreach (var id in DevDataSeeder.SeedEventIds)
+        {
+            (await TestData.ReadEventAsync(Factory.ConnectionString, id))!.TenantId.ShouldBe(DevDataSeeder.DefaultOrganizerId);
+        }
+    }
+
+    [Fact]
     public async Task Seeded_events_are_visible_through_the_api()
     {
         await SeedAsync(Factory);
@@ -47,6 +69,7 @@ public sealed class DevDataSeederTests(ApiFactory factory) : IntegrationTestBase
 
         inserted.ShouldBe(0);
         (await TestData.CountEventsAsync(production.ConnectionString)).ShouldBe(0);
+        (await TestData.ReadOrganizerAsync(production.ConnectionString, DevDataSeeder.SecondOrganizerId)).ShouldBeNull();
     }
 
     private static async Task<int> SeedAsync(ApiFactory target)

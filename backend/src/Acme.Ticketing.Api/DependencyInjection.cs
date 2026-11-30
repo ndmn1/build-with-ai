@@ -3,6 +3,7 @@ using Acme.Ticketing.Api.Middleware;
 using Acme.Ticketing.Api.Observability;
 using Acme.Ticketing.Api.OpenApi;
 using Acme.Ticketing.Api.Options;
+using Acme.Ticketing.Api.Security;
 using Acme.Ticketing.Application.Abstractions;
 using Asp.Versioning;
 using FluentValidation;
@@ -63,6 +64,12 @@ public static class DependencyInjection
         services.AddExceptionHandler<GlobalExceptionHandler>();
         services.Configure<ExceptionHandlerOptions>(options =>
             options.SuppressDiagnosticsCallback = context => context.ExceptionHandledBy == ExceptionHandledType.ExceptionHandlerService);
+
+        // Who is calling and what they may do (SEC-01, SEC-02).
+        services.AddApiAuthentication();
+        services.AddApiAuthorization();
+        services.AddApiRateLimiting();
+        services.AddApiCors();
 
         services.AddApiDocs();
         services.AddApiOpenTelemetry();
@@ -152,20 +159,30 @@ public static class DependencyInjection
 
         app.UseApiDocs();
         app.UseRouting();
+
+        // CORS first, so a preflight from any origin is answered before anything can refuse it (FR-122).
+        app.UseCors();
+
+        // Authentication, then the request identity (claims → CurrentUser, TenantContext), then the rate limiter
+        // (per user once authenticated, otherwise per address, before any 401 work), then the request limits,
+        // then authorization, so a refusal precedes model binding, validation and data access (FR-112).
+        app.UseAuthentication();
+        app.UseMiddleware<RequestIdentityMiddleware>();
+        app.UseRateLimiter();
         app.UseMiddleware<RequestBodyLimitMiddleware>();
         app.UseRequestTimeouts();
+        app.UseAuthorization();
 
-        // Feature 002: app.UseAuthentication(); app.UseAuthorization();
         app.MapHealthChecks("/health/live", new HealthCheckOptions
         {
             Predicate = _ => false,
             ResponseWriter = HealthResponseWriters.WriteAsync,
-        });
+        }).AllowAnonymous().DisableRateLimiting();
         app.MapHealthChecks("/health/ready", new HealthCheckOptions
         {
             Predicate = registration => registration.Tags.Contains(ReadyTag),
             ResponseWriter = HealthResponseWriters.WriteAsync,
-        });
+        }).AllowAnonymous().DisableRateLimiting();
         app.MapControllers();
 
         return app;

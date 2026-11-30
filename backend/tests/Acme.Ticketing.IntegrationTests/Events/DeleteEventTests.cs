@@ -21,7 +21,7 @@ public sealed class DeleteEventTests(ApiFactory factory) : IntegrationTestBase(f
         row.IsDeleted.ShouldBeTrue();
         row.DeletedAt.ShouldNotBeNull();
         row.DeletedAt.Value.ShouldBeGreaterThan(DateTimeOffset.UtcNow.AddMinutes(-1));
-        row.DeletedBy.ShouldBe("system");
+        row.DeletedBy.ShouldBe(DefaultUserId);
         row.Version.ShouldBe(2);
         row.TenantId.ShouldBe(ApiFactory.DefaultTenantId);
     }

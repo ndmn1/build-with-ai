@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Acme.Ticketing.Infrastructure.Persistence;
 using Asp.Versioning;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -10,8 +11,10 @@ namespace Acme.Ticketing.IntegrationTests.Infrastructure;
 
 /// <summary>
 /// Endpoints that exist only in the test host, to drive error paths the real API can't trigger on demand
-/// (500, timeout, body limits, database outage, outbound calls, sensitive log values).
+/// (500, timeout, body limits, database outage, outbound calls, sensitive log values). Anonymous, so the
+/// feature 001 tests that call it keep working; the authorization matrix leaves it out (research R36).
 /// </summary>
+[AllowAnonymous]
 [ApiController]
 [ApiVersionNeutral]
 [ApiExplorerSettings(IgnoreApi = true)]

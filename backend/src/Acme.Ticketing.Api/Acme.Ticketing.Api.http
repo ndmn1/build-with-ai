@@ -1,7 +1,9 @@
 # Requests for every row of specs/001-foundation-events-crud/quickstart.md §4 and §5.
 # Run them in order in VS Code (REST Client) or Visual Studio. Set @eventId from the Create response.
+# Set @token to a token from `dotnet user-jwts create` (README.md "Local credentials"); the health checks need none.
 @host = http://localhost:5080
 @eventId = 0193f1d2-5eed-7000-8000-000000000001
+@token = paste-a-token-from-dotnet-user-jwts
 
 ### Health: liveness
 GET {{host}}/health/live
@@ -9,8 +11,12 @@ GET {{host}}/health/live
 ### Health: readiness (detailed JSON from loopback)
 GET {{host}}/health/ready
 
+### 002 §2 No token → 401 ProblemDetails with WWW-Authenticate: Bearer
+GET {{host}}/api/v1/events
+
 ### §4 Create: future start in +07:00 → 201, Location, data.startsAt in Z
 POST {{host}}/api/v1/events
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -20,11 +26,13 @@ Content-Type: application/json
   "endsAt": "2030-03-01T22:00:00+07:00"
 }
 
-### §4 Fetch → 200, version 1, createdBy "system"
+### §4 Fetch → 200, version 1, createdBy = the token's sub
 GET {{host}}/api/v1/events/{{eventId}}
+Authorization: Bearer {{token}}
 
 ### §4 Invalid create → 400 with errors.title and errors.endsAt
 POST {{host}}/api/v1/events
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -35,6 +43,7 @@ Content-Type: application/json
 
 ### §4 No offset → 400 with errors.startsAt
 POST {{host}}/api/v1/events
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -45,21 +54,27 @@ Content-Type: application/json
 
 ### §4 List → 200, meta.page 1, meta.pageSize 5
 GET {{host}}/api/v1/events?pageSize=5&sort=-startsAt
+Authorization: Bearer {{token}}
 
 ### §4 List with filters (a '+' offset must be sent as %2B)
 GET {{host}}/api/v1/events?title=jazz&startsFrom=2030-01-01T00:00:00%2B07:00&startsTo=2031-01-01T00:00:00Z
+Authorization: Bearer {{token}}
 
 ### §4 Bad list: page size → 400 naming pageSize
 GET {{host}}/api/v1/events?pageSize=500
+Authorization: Bearer {{token}}
 
 ### §4 Bad list: sort → 400 naming sort
 GET {{host}}/api/v1/events?sort=password
+Authorization: Bearer {{token}}
 
 ### §4 Bad list: unknown parameter → 400 naming foo
 GET {{host}}/api/v1/events?foo=1
+Authorization: Bearer {{token}}
 
 ### §4 Update with version 1 → 200, version 2, updatedAt changed
 PUT {{host}}/api/v1/events/{{eventId}}
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -72,6 +87,7 @@ Content-Type: application/json
 
 ### §4 Stale update: repeat the same PUT → 409, nothing changed
 PUT {{host}}/api/v1/events/{{eventId}}
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
@@ -84,31 +100,39 @@ Content-Type: application/json
 
 ### §4 Delete → 204, no body
 DELETE {{host}}/api/v1/events/{{eventId}}
+Authorization: Bearer {{token}}
 
 ### §4 After delete: GET → 404
 GET {{host}}/api/v1/events/{{eventId}}
+Authorization: Bearer {{token}}
 
 ### §4 After delete: DELETE again → 404
 DELETE {{host}}/api/v1/events/{{eventId}}
+Authorization: Bearer {{token}}
 
 ### §5 Caller correlation ID is echoed (and on every log line)
 GET {{host}}/api/v1/events
+Authorization: Bearer {{token}}
 X-Correlation-ID: demo-123
 
 ### §5 Unknown route → 404 ProblemDetails with traceId and correlationId
 GET {{host}}/api/v1/nope
+Authorization: Bearer {{token}}
 
 ### §5 Wrong method → 405 ProblemDetails with an Allow header
 PATCH {{host}}/api/v1/events
+Authorization: Bearer {{token}}
 
 ### §5 Wrong media type → 415 ProblemDetails
 POST {{host}}/api/v1/events
+Authorization: Bearer {{token}}
 Content-Type: text/plain
 
 title=Spring Jazz Night
 
 ### §5 Too large: use a body over 1 MB (for example from a file) → 413 ProblemDetails
 POST {{host}}/api/v1/events
+Authorization: Bearer {{token}}
 Content-Type: application/json
 
 < ./large-body.json

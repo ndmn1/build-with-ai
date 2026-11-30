@@ -49,5 +49,21 @@ public sealed class EntityTests
         entity.UpdatedBy.ShouldBeEmpty();
     }
 
+    [Fact]
+    public void An_externally_assigned_id_is_kept()
+    {
+        var id = Guid.NewGuid();
+
+        new AssignedIdEntity(id).Id.ShouldBe(id);
+    }
+
+    [Fact]
+    public void The_parameterless_constructor_still_assigns_a_version_7_id()
+    {
+        new SampleEntity().Id.Version.ShouldBe(7);
+    }
+
     private sealed class SampleEntity : Entity;
+
+    private sealed class AssignedIdEntity(Guid id) : Entity(id);
 }

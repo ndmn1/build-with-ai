@@ -6,11 +6,14 @@ namespace Acme.Ticketing.Domain.Events;
 /// <summary>
 /// An event an organizer sells tickets for. Created only through <see cref="Create"/> and changed only
 /// through <see cref="Update"/>, which enforce the rules in data-model.md "Domain behaviour".
-/// Tenant, audit, version and deletion fields are written by persistence only.
+/// Tenant, audit, version and deletion fields are written by persistence only. Every create, update and
+/// delete is audited (<see cref="IAuditable"/>).
 /// </summary>
 [SuppressMessage("Naming", "CA1716:Identifiers should not match keywords", Justification = "Event is the domain term (data-model.md); the code base is C# only.")]
-public sealed class Event : Entity, ITenantOwned, ISoftDeletable
+public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
 {
+    public const string ItemType = "event";
+
     public const int TitleMaxLength = 200;
 
     public const int DescriptionMaxLength = 4000;
@@ -34,6 +37,8 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable
     public DateTimeOffset? DeletedAt { get; private set; }
 
     public string? DeletedBy { get; private set; }
+
+    string IAuditable.AuditItemType => ItemType;
 
     /// <summary>Creates an event. The start may not be before <paramref name="now"/>.</summary>
     public static Event Create(string title, string? description, DateTimeOffset startsAt, DateTimeOffset endsAt, DateTimeOffset now)

@@ -33,13 +33,13 @@ public sealed class CreateEventTests(ApiFactory factory) : IntegrationTestBase(f
         data["startsAt"]!.GetValue<string>().ShouldBe("2030-03-01T12:00:00Z");
         data["endsAt"]!.GetValue<string>().ShouldBe("2030-03-01T15:00:00Z");
         data["version"]!.GetValue<long>().ShouldBe(1);
-        data["createdBy"]!.GetValue<string>().ShouldBe("system");
-        data["updatedBy"]!.GetValue<string>().ShouldBe("system");
+        data["createdBy"]!.GetValue<string>().ShouldBe(DefaultUserId);
+        data["updatedBy"]!.GetValue<string>().ShouldBe(DefaultUserId);
         data["createdAt"]!.GetValue<string>().ShouldEndWith("Z");
     }
 
     [Fact]
-    public async Task Client_supplied_server_fields_are_ignored_and_the_tenant_comes_from_settings()
+    public async Task Client_supplied_server_fields_are_ignored_and_the_tenant_comes_from_the_credential()
     {
         var clientId = Guid.NewGuid();
         var response = await Client.PostAsJsonAsync("/api/v1/events", new
@@ -58,7 +58,7 @@ public sealed class CreateEventTests(ApiFactory factory) : IntegrationTestBase(f
         var id = data["id"]!.GetValue<Guid>();
         id.ShouldNotBe(clientId);
         data["version"]!.GetValue<long>().ShouldBe(1);
-        data["createdBy"]!.GetValue<string>().ShouldBe("system");
+        data["createdBy"]!.GetValue<string>().ShouldBe(DefaultUserId);
         data["tenantId"].ShouldBeNull();
 
         var row = await TestData.ReadEventAsync(Factory.ConnectionString, id);

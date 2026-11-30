@@ -1,10 +1,14 @@
 using System.Net;
+using System.Net.Http.Headers;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Npgsql;
 using Respawn;
 using Respawn.Graph;
@@ -15,12 +19,20 @@ namespace Acme.Ticketing.IntegrationTests.Infrastructure;
 /// <summary>
 /// The API under test, in environment <c>Testing</c> by default, against the shared PostgreSQL container.
 /// Tests that need other settings or another environment create their own instance with the options.
+/// It trusts <see cref="TestTokens"/>: in Development and Testing through the production settings path
+/// (<c>Authentication:Schemes:Bearer:SigningKeys</c>), elsewhere in code, because startup validation refuses
+/// local signing keys outside Development and Testing (research R24).
 /// </summary>
 public class ApiFactory : WebApplicationFactory<Program>
 {
     public const string TestRemoteIpHeader = "X-Test-Remote-IP";
 
     public static readonly Guid DefaultTenantId = Guid.Parse("0193f1d2-0000-7000-8000-000000000001");
+
+    /// <summary>The placeholder identity provider of hosts outside Development and Testing. Never contacted.</summary>
+    public const string PlaceholderAuthority = "https://identity.test.invalid/realms/acme";
+
+    private const string BearerSection = "Authentication:Schemes:Bearer";
 
     private readonly ApiFactoryOptions _options;
     private Respawner? _respawner;
@@ -46,6 +58,21 @@ public class ApiFactory : WebApplicationFactory<Program>
 
     public string EnvironmentName => _options.Environment;
 
+    /// <summary>Development and Testing accept local signing keys from settings; other environments don't.</summary>
+    private bool AllowsLocalKeys => _options.Environment is "Development" or "Testing";
+
+    /// <summary>A client that sends <paramref name="token"/> as a bearer credential, or none when it is null.</summary>
+    public HttpClient CreateClient(string? token)
+    {
+        var client = CreateClient();
+        if (token is not null)
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        }
+
+        return client;
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(_options.Environment);
@@ -55,7 +82,23 @@ public class ApiFactory : WebApplicationFactory<Program>
             {
                 ["Database:ConnectionString"] = ConnectionString,
                 ["Database:ApplyMigrationsOnStartup"] = "false",
+                [$"{BearerSection}:ValidAudiences:0"] = TestTokens.Audience,
+
+                // Ordinary tests never hit the rate limits; RateLimitingTests set small ones.
+                ["RateLimiting:Authenticated:PermitLimit"] = "100000",
+                ["RateLimiting:Anonymous:PermitLimit"] = "100000",
             };
+            if (AllowsLocalKeys)
+            {
+                settings[$"{BearerSection}:ValidIssuer"] = TestTokens.Issuer;
+                settings[$"{BearerSection}:SigningKeys:0:Issuer"] = TestTokens.Issuer;
+                settings[$"{BearerSection}:SigningKeys:0:Value"] = TestTokens.KeyBase64;
+            }
+            else
+            {
+                settings[$"{BearerSection}:Authority"] = PlaceholderAuthority;
+            }
+
             foreach (var (key, value) in _options.Settings)
             {
                 settings[key] = value;
@@ -68,15 +111,41 @@ public class ApiFactory : WebApplicationFactory<Program>
             services.AddSingleton<ILogEventSink>(Logs);
             services.AddControllers().AddApplicationPart(typeof(TestOnlyController).Assembly);
             services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, TestRemoteIpStartupFilter>();
+            if (!AllowsLocalKeys)
+            {
+                // The validated settings stay as production sees them; the test key is trusted in code, with a
+                // fixed provider configuration so no metadata is ever fetched from the placeholder authority.
+                services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, jwt =>
+                {
+                    var configuration = new OpenIdConnectConfiguration { Issuer = TestTokens.Issuer };
+                    configuration.SigningKeys.Add(TestTokens.Key);
+                    jwt.Configuration = configuration;
+                    jwt.ConfigurationManager = new StaticConfigurationManager<OpenIdConnectConfiguration>(configuration);
+                    jwt.TokenValidationParameters.ValidIssuer = TestTokens.Issuer;
+                    jwt.TokenValidationParameters.IssuerSigningKey = TestTokens.Key;
+                });
+            }
+
             _options.ConfigureServices?.Invoke(services);
         });
     }
 
-    /// <summary>Deletes every row (keeping the migration history) so each test starts from an empty database.</summary>
+    /// <summary>
+    /// Deletes every row (keeping the migration history) so each test starts from an empty database, then
+    /// re-inserts organizers A (the default) and B. The append-only triggers on <c>audit_records</c> would
+    /// refuse the delete, so this connection first sets <c>session_replication_role = replica</c>, which turns
+    /// user triggers off for this session only and needs the superuser the test container provides. Nothing in
+    /// <c>src/</c> does this (plan.md "Test reset").
+    /// </summary>
     public async Task ResetDatabaseAsync()
     {
         await using var connection = new NpgsqlConnection(ConnectionString);
         await connection.OpenAsync();
+        await using (var replica = new NpgsqlCommand("SET session_replication_role = replica", connection))
+        {
+            await replica.ExecuteNonQueryAsync();
+        }
+
         _respawner ??= await Respawner.CreateAsync(connection, new RespawnerOptions
         {
             DbAdapter = DbAdapter.Postgres,
@@ -84,6 +153,14 @@ public class ApiFactory : WebApplicationFactory<Program>
             TablesToIgnore = [new Table("__EFMigrationsHistory")],
         });
         await _respawner.ResetAsync(connection);
+
+        await using (var origin = new NpgsqlCommand("SET session_replication_role = origin", connection))
+        {
+            await origin.ExecuteNonQueryAsync();
+        }
+
+        await TestData.InsertOrganizerAsync(ConnectionString, TestData.OrganizerA, "Default organizer");
+        await TestData.InsertOrganizerAsync(ConnectionString, TestData.OrganizerB, "Organizer B");
     }
 
     /// <summary>Lets a test choose the caller's IP address, which the in-memory server leaves empty.</summary>

@@ -30,7 +30,7 @@ public sealed class DatabaseOutageTests : IAsyncLifetime
         await PostgresFixture.MigrateAsync(connectionString);
 
         _factory = new ApiFactory(new ApiFactoryOptions { ConnectionString = connectionString });
-        _client = _factory.CreateClient();
+        _client = _factory.CreateClient(TestTokens.DefaultAdmin());
     }
 
     public async ValueTask DisposeAsync()

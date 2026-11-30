@@ -4,24 +4,60 @@ Status of every backend checklist item in [backend-scaffold-checklist.md](../bac
 whose `Applies?` is **Yes** (54 items), as required by `OPS-04`. Each feature updates this report as
 items pass their "How to verify" step.
 
-- **Last updated**: 2026-11-29, feature [001-foundation-events-crud](../specs/001-foundation-events-crud/spec.md)
-- **Evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4, and the GitHub Actions
-  `ci` workflow: run on `main` at `89dd9ed` (includes T113, T115–T118) with `build-test`, `security`
-  and `image` all successful; the earlier run at `8ae15eb` was also green.
+- **Last updated**: 2026-12-01, feature [002-tenancy-auth-audit](../specs/002-tenancy-auth-audit/spec.md)
+- **Evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4. Feature 001 also has the
+  GitHub Actions `ci` workflow run on `main` at `89dd9ed` (`build-test`, `security` and `image` all
+  successful). Feature 002 has not been pushed yet, so its CI run is still to be recorded.
 
-Status values: **Pass** (verified), **Partial** (the 001 part is verified; the rest is scheduled),
-**Pending** (scheduled in a later feature).
+Status values: **Pass** (verified), **Partial** (the part delivered so far is verified; the rest is
+scheduled), **Pending** (scheduled in a later feature).
 
 ## Summary
 
 | Status | Count | Items |
 |---|---|---|
-| Pass | 39 | CB-01–08, API-01–09, API-13–15, SEC-05, SEC-08, DAT-01–06, OBS-01–06, TST-01, TST-02, TST-05, DEL-01, DEL-02 |
-| Partial | 4 | SEC-06, TST-03, DEL-05, OPS-04 |
-| Pending | 11 | API-10, API-11, API-12, SEC-01, SEC-02, SEC-04, SEC-07, INT-01, INT-03, INT-08, TST-04 (+ the 401/403/422/429 shapes of API-06) |
+| Pass | 47 | CB-01–08, API-01–09, API-11–15, SEC-01, SEC-02, SEC-05–08, DAT-01–06, OBS-01–06, TST-01–05, DEL-01, DEL-02 |
+| Partial | 2 | DEL-05, OPS-04 |
+| Pending | 5 | API-10, SEC-04, INT-01, INT-03, INT-08 (+ the 422 shape of API-06, feature 004) |
 
 Not counted: `API-16` (`No`, the API is code-first), Phase 2 deferrals (`SEC-03`, `INT-02`, `INT-04`–`INT-07`)
 and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
+
+## Verification results (feature 002)
+
+| Check | Result |
+|---|---|
+| `dotnet restore --locked-mode` | Pass (lock files regenerated on purpose for `Microsoft.AspNetCore.Authentication.JwtBearer` 10.0.15) |
+| `dotnet format --verify-no-changes` | Pass (no changes) |
+| `dotnet build -c Release` | Pass, 0 warnings, 0 errors |
+| Unit tests | 137 passed |
+| Architecture tests | 7 passed |
+| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 346 passed |
+| Line coverage, Domain + Application (gate 80 %) | **93.5 %** (Application 95.2 %, Domain 90.9 %), branch 98.5 % |
+| SC-107 performance, 10 000 events, 200 requests each, with a token | list p95 **15.0 ms**, get-by-ID p95 **6.0 ms** (target < 1 s) |
+| SC-110 performance, 10 000 audit records, 200 requests each | unfiltered list p95 **12.3 ms**, filtered list p95 **11.3 ms** (target < 1 s) |
+| SC-103 audit races, 20 iterations each (`AuditTrailTests`) | two parallel PUTs: one 200 + one 409 and exactly one `event.updated` record matching the stored title; two parallel DELETEs: one 204 + one 404 and exactly one `event.deleted` record |
+| `dotnet ef migrations has-pending-model-changes` | Pass (no changes) |
+| `dotnet list package --vulnerable --include-transitive` | No vulnerable packages in any project |
+
+### Quickstart walkthrough (T087)
+
+Run on 2026-12-01 against a local Development instance (`dotnet run`, port 5080) on a throwaway
+PostgreSQL 18 container, with tokens from `dotnet user-jwts` exactly as in the README. §1–§5 and §6
+were scripted with `curl` (42 + 6 checks); §7 and §8 restarted the built service with the listed
+settings.
+
+| Step | Result |
+|---|---|
+| §1 Start and local credentials (SC-108) | Ready, tokens for five roles created and `GET /api/v1/events` as `ada` returned the 10 seed events **36 s** after the database was up (target under 10 minutes; build cache warm) |
+| §2 Authentication | No token → 401 with `WWW-Authenticate: Bearer` and `X-Correlation-ID`; tampered, other-audience and expired tokens → 401; health 200 without a token; `createdBy` = `ada` |
+| §3 Isolation | The second organizer's event (sent with the default organizer's ID in a header, the query and the body) stayed theirs: 404 for GET/PUT/DELETE as `ada`, total unchanged; suspended organizer, no `tenant_id` and `tenant_id=not-a-guid` → 403; reactivating and suspending with the SQL in `docs/operations/organizers.md` took effect on the next request |
+| §4 Roles | Door staff 200 on GET, 403 on POST/PUT/DELETE, also 403 on another organizer's event and on a missing ID; manager 201 on POST and 403 on the audit list; `guest` 403 everywhere |
+| §5 Audit trail | `event.deleted`, `event.updated` (title change), `event.created`, newest first, actor `ada` / `Ada Lovelace`, each with its request's correlation ID; stale PUT 409 added no record; `sort` → 400; the other organizer sees none; `UPDATE`, `DELETE` and `TRUNCATE` in `psql` all fail with `audit records are append-only` |
+| §6 Rate limiting | Four quick requests as `ada` → 200, 200, 200, 429 with `Retry-After`; `max` still 200; anonymous 401, 401, 429, and an invalid token then 429 too; `/health/live` 50 × 200 |
+| §7 CORS | Listed origin preflight → `Access-Control-Allow-Origin`, methods, headers, max age 600; unlisted origin → 204 with no `Access-Control-*` header; `*` with credentials → exit naming `Cors:AllowCredentials` |
+| §8 Fail-fast settings | Production without `Authority`, Production with `SigningKeys`, and `RateLimiting:Anonymous:PermitLimit=0` each stop startup with an `OptionsValidationException` naming the key |
+| §9 Migration keeps 001 data | Automated by `MigrationTests.Upgrading_feature_001_data_registers_every_organizer_and_keeps_every_event` (as the quickstart allows); not repeated by hand |
 
 ## Verification results (feature 001)
 
@@ -102,16 +138,16 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | API-01 Sample CRUD endpoint | Pass | `Api/Controllers/V1/EventsController.cs`, `Application/Events/*`, `Domain/Events/Event.cs` | `CreateEventTests`, `GetEventTests`, `ListEventsTests`, `UpdateEventTests`, `DeleteEventTests` |
 | API-02 API versioning | Pass | `AddApiVersioning` in `Api/DependencyInjection.cs`, route `api/v{version:apiVersion}/events` | `SecurityHeadersTests.Versioned_endpoints_report_supported_versions` |
-| API-03 Docs page with versioning | Pass | `Api/OpenApi/SwaggerSetup.cs`, `ProblemDetailsOperationFilter.cs`, `Options/ApiDocsOptions.cs` | `ApiDocsTests`, `EventsOpenApiTests` (every operation documents 400, 404, 405, 409, 413, 415, 500 and 504 as ProblemDetails) |
+| API-03 Docs page with versioning | Pass | `Api/OpenApi/SwaggerSetup.cs`, `ProblemDetailsOperationFilter.cs`, `AuthorizationOperationFilter.cs` (002: `Bearer` applied, 401/403 and the permission per operation), `Options/ApiDocsOptions.cs` | `ApiDocsTests`, `EventsOpenApiTests` (400, 404, 405, 409, 413, 415, 500, 504), `SecurityOpenApiTests` (Bearer on every `/api/v1` operation, 401/403/429 ProblemDetails, `Requires permission: …`), `AuditRecordsOpenApiTests` |
 | API-04 Request validation | Pass | `Api/Infrastructure/ValidationActionFilter.cs`, `Contracts/Events/*Validator`, domain rules in `Event.cs` | `CreateEventTests`, `UpdateEventTests`, `ListEventsTests`, `EventCreateTests`, `EventUpdateTests` |
 | API-05 Same success format | Pass | `Api/Infrastructure/Envelope.cs`, `EnvelopeResultFilter.cs` | Envelope assertions in every Events test |
-| API-06 Same error format | Pass | `ProblemDetailsSetup.cs`, `GlobalExceptionHandler.cs`, `ModelBindingProblemFactory.cs`, status code pages | `ErrorFormatTests` (400, 404, 405, 409, 413, 415, 500, 504). 401/403/422/429 arrive with 002 and 004 |
+| API-06 Same error format | Pass | `ProblemDetailsSetup.cs`, `GlobalExceptionHandler.cs`, `ModelBindingProblemFactory.cs`, status code pages (401/403), `Security/RateLimitingSetup.cs` (429) | `ErrorFormatTests` (400, 404, 405, 409, 413, 415, 500, 504); `AuthenticationTests` (401), `TenantIsolationTests` and `RolePermissionTests` (403), `RateLimitingTests` (429): each ProblemDetails with `traceId`, `correlationId` and `no-store`. 422 arrives with 004 |
 | API-07 Central error handler | Pass | `GlobalExceptionHandler.cs`, `ErrorResponseLoggingMiddleware.cs` | `ErrorFormatTests` (logged exactly once; Production 500 hides details), `DatabaseOutageTests` |
-| API-08 Mapping between layers | Pass | `Api/Mapping/EventsApiMapper.cs`, `Application/Events/EventMapper.cs` (Mapperly); command → entity via `Event.Create` / `Update` | `EventsOpenApiTests.Only_http_contract_types_appear_in_the_schemas`, `GetEventTests` (no tenant or deletion fields) |
-| API-09 Pagination, filtering, sorting | Pass | `ListEventsRequest.cs`, `AllowedQueryParametersAttribute.cs`, `EventRepository.SearchAsync` | `ListEventsTests` (including title + start range + sort in one query with the ID tie-break, and `page=2147483647` returning an empty page instead of an overflow), `PageRequestTests`, `EventServiceListTests`, `EventsPerformanceTests` |
+| API-08 Mapping between layers | Pass | `Api/Mapping/EventsApiMapper.cs`, `AuditRecordsApiMapper.cs`, `Application/Events/EventMapper.cs`, `Application/Audit/AuditRecordMapper.cs` (Mapperly); command → entity via `Event.Create` / `Update` | `EventsOpenApiTests.Only_http_contract_types_appear_in_the_schemas`, `GetEventTests` (no tenant or deletion fields), `AuditRecordsOpenApiTests` and `ListAuditRecordsTests` (no organizer in audit responses), `AuditRecordServiceTests` |
+| API-09 Pagination, filtering, sorting | Pass | `ListEventsRequest.cs`, `ListAuditRecordsRequest.cs`, `AllowedQueryParametersAttribute.cs`, `EventRepository.SearchAsync`, `AuditRecordReader.SearchAsync` | `ListEventsTests` (including title + start range + sort in one query with the ID tie-break, and `page=2147483647` returning an empty page instead of an overflow), `ListAuditRecordsTests` (fixed order with ID tie-break, filters, range, unknown parameter and `sort` → 400), `PageRequestTests`, `EventServiceListTests`, `EventsPerformanceTests`, `AuditRecordsPerformanceTests` |
 | API-10 Idempotency | Pending | — | Feature 004 |
-| API-11 Rate limiting | Pending | — | Feature 002 |
-| API-12 CORS | Pending | — | Feature 002 |
+| API-11 Rate limiting | Pass | `Api/Security/RateLimitingSetup.cs`, `RateLimitingOptions.cs`; `UseRateLimiter()` after the request identity; health `DisableRateLimiting()` | `RateLimitingTests` (per-user and per-address limits, 429 + `Retry-After` ProblemDetails, rejected tokens counted as anonymous, health never limited, no event or audit record on 429), `StartupValidationTests` (8 range cases), quickstart §6 |
+| API-12 CORS | Pass | `Api/Security/CorsSetup.cs`, `CorsOptions.cs`; `UseCors()` before authentication | `CorsTests` (listed and unlisted origins, preflight never 401, limited or logged as an error, empty list, credentials only when configured, `Vary: Origin`), `StartupValidationTests` (`*` with credentials, malformed origins, max age), quickstart §7 |
 | API-13 HTTPS, headers, limits | Pass | `SecurityHeadersMiddleware.cs`, `RequestBodyLimitMiddleware.cs`, request timeouts and HSTS/HTTPS in `UseApi`, forwarded headers from trusted proxies only (`Options/TransportSecurityOptions.cs`), `Options/RequestLimitsOptions.cs` | `SecurityHeadersTests`, `ForwardedHeadersTests`, `ErrorFormatTests` (413 + endpoint override, 504) |
 | API-14 RESTful resource design | Pass | `/api/v1/events`, `/api/v1/events/{id}` | `EventsOpenApiTests` |
 | API-15 HTTP methods and status codes | Pass | `EventsController.cs` (201 + `Location`, 200, 204), routing 405 + `Allow` | `CreateEventTests`, `DeleteEventTests`, `ErrorFormatTests.Wrong_method_405_with_allow_header` |
@@ -120,12 +156,12 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
-| SEC-01 Authentication | Pending | `Bearer` scheme defined in OpenAPI, middleware slot in `UseApi` | Feature 002 |
-| SEC-02 Authorization | Pending | — | Feature 002 |
+| SEC-01 Authentication | Pass | `Api/Security/AuthenticationSetup.cs`, `JwtBearerSettings.cs`, `IdentityOptions.cs`, `RequestIdentityMiddleware.cs`, `Application/Identity/CurrentUser.cs`; `appsettings*.json` (no keys); `dotnet user-jwts` locally (README "Local credentials") | `AuthenticationTests` (no, expired, wrongly signed, wrong issuer/audience, no or over-long `sub`, malformed → 401 with `invalid_token` and no details; unreachable identity provider still ready; actor = `sub`; a token valid at request start is honoured), `LoggingTests` (401 logged once, no token or claims), `StartupValidationTests` (authority, keys, metadata, audience, claims, skew), `CurrentUserTests`, quickstart §1–§2 and §8 |
+| SEC-02 Authorization | Pass | `Application/Identity/Permissions.cs`, `Roles.cs`, `RolePermissions.cs`; `Api/Security/AuthorizationSetup.cs` (fallback + one policy per permission), `PermissionRequirement.cs`, `ActiveOrganizerRequirement.cs`; `[Authorize(Policy = …)]` on every action | `RolePermissionsTests`, `RolePermissionTests` (the full role × operation table, `guest`, 403 before 404 and before 400), `AuthorizationMatrixTests`, quickstart §4 |
 | SEC-04 Secrets in deployed environments | Pending | Settings come from the environment; no secret in the image | When a deployed environment exists (by 007) |
 | SEC-05 Masking in logs | Pass | `Observability/SensitiveDataMasking.cs`, `Options/LoggingMaskOptions.cs`; no body logging | `LoggingTests` |
-| SEC-06 Tenant isolation | Partial | `TenantId`, named filter `Tenant` in `TicketingDbContext.cs`, `TenantStampingInterceptor.cs`, `ConfiguredTenantContext.cs` | `GetEventTests`, `ListEventsTests`, `UpdateEventTests`, `DeleteEventTests` (foreign rows → 404, never counted). Remaining: tenant from a validated token claim, feature 002 |
-| SEC-07 Audit trail | Pending | Audit fields on every entity now (`CreatedBy`, `UpdatedBy`, `DeletedBy`) | Append-only audit rows: feature 002 |
+| SEC-06 Tenant isolation | Pass | `TenantId`, named filter `Tenant` in `TicketingDbContext.cs`, `TenantStampingInterceptor.cs`; tenant only from the validated `tenant_id` claim (`RequestIdentityMiddleware.cs` → `Application/Identity/TenantContext.cs`, fails closed when unset); organizer list and suspension (`Domain/Organizers/Organizer.cs`, `OrganizerDirectory.cs`, `ActiveOrganizerRequirement.cs`, FKs in the `AddOrganizersAndAuditTrail` migration); seeder sets its tenant per scope; rate-limit partitions per user | `TenantIsolationTests` (lists and totals, 404 on another organizer's event, IDs in header/query/body ignored, unusable/unknown/suspended organizer → 403, suspension without restart), `GetEventTests`, `ListEventsTests`, `UpdateEventTests`, `DeleteEventTests`, `TenantContextTests`, `MigrationTests` (001 data kept per organizer), `ListAuditRecordsTests` (audit list scoped), quickstart §3. Cache keys, file paths and jobs follow when those exist |
+| SEC-07 Audit trail | Pass | `Domain/Audit/AuditRecord.cs`, `AuditChange.cs`, `Domain/Common/IAuditable.cs`; `Persistence/Interceptors/AuditTrailInterceptor.cs` (registered first, same `SaveChanges`); append-only triggers in the `AddOrganizersAndAuditTrail` migration; read-only `GET /api/v1/audit-records` (`AuditRecordsController.cs`, `AuditRecordReader.cs`) | `AuditTrailTests` (one record per create/update/delete with actor, name, action, item, time, outcome, correlation ID and field changes; none on 401/403/400/404/409; one per won race; none when the record can't be stored), `AuditAppendOnlyTests` (`UPDATE`/`DELETE`/`TRUNCATE` → `P0001`, FK, tracked change refused), `ListAuditRecordsTests`, `AuditRecordTests`, quickstart §5 |
 | SEC-08 Dependency and secret scanning | Pass | `NuGetAudit*` in `Directory.Build.props`, `security` job in `.github/workflows/ci.yml`, `.github/dependabot.yml` | CI `security` job; negative checks (`NU1903` locally, gitleaks fake secret in CI) |
 
 ### Data
@@ -134,10 +170,10 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | DAT-01 Persistence base operations | Pass | `Application/Abstractions/IRepository.cs`, `IUnitOfWork.cs`, `Infrastructure/Persistence/Repositories/*` | `EventService*Tests`, Events integration tests |
 | DAT-02 Provider-neutral configuration | Pass | `DatabaseProviderExtensions.cs`, `Options/DatabaseOptions.cs`; Npgsql only in Infrastructure | `LayerDependencyTests.Npgsql_is_referenced_only_from_infrastructure`, `StartupValidationTests` (unsupported provider) |
-| DAT-03 Migrations | Pass | `Persistence/Migrations/*InitialCreate*`, `DatabaseInitializerHostedService.cs` (dev only), migration bundle in CI | `MigrationTests`, `StartupValidationTests` (Production refuses auto-migrate) |
-| DAT-04 Entity base conventions | Pass | `Domain/Common/Entity.cs`, `AuditVersionInterceptor.cs`, `SoftDeleteInterceptor.cs` | `EntityTests`, `EventServiceUpdateTests`, `UpdateEventTests`, `UpdateConcurrencyTests` (changed and unchanged values), `DeleteEventTests`, `DeleteConcurrencyTests`, `EventServiceDeleteTests` (retry after a lost race) |
-| DAT-05 Database constraints | Pass | `EventConfiguration.cs` (PK, check constraint, lengths, indexes), `UnitOfWork.cs` (violation → 409) | `MigrationTests` |
-| DAT-06 Development seed data | Pass | `Persistence/Seeding/DevDataSeeder.cs` | `DevDataSeederTests` |
+| DAT-03 Migrations | Pass | `Persistence/Migrations/*InitialCreate*`, `*AddOrganizersAndAuditTrail*` (additive; organizers registered before the FK; PostgreSQL triggers behind an `ActiveProvider` check), `DatabaseInitializerHostedService.cs` (dev only), migration bundle in CI | `MigrationTests` (including 001 → 002 upgrade with data), `StartupValidationTests` (Production refuses auto-migrate) |
+| DAT-04 Entity base conventions | Pass | `Domain/Common/Entity.cs` (002: `Entity(Guid id)` for the organizer's assigned ID), `AuditVersionInterceptor.cs`, `SoftDeleteInterceptor.cs` | `EntityTests`, `EventServiceUpdateTests`, `UpdateEventTests`, `UpdateConcurrencyTests` (changed and unchanged values), `DeleteEventTests`, `DeleteConcurrencyTests`, `EventServiceDeleteTests` (retry after a lost race) |
+| DAT-05 Database constraints | Pass | `EventConfiguration.cs` (PK, check constraint, lengths, indexes, FK to `organizers`), `OrganizerConfiguration.cs` (`ck_organizers_status`), `AuditRecordConfiguration.cs` (FK, three indexes), `UnitOfWork.cs` (violation → 409) | `MigrationTests` (schema, keys, indexes, triggers, `ON DELETE RESTRICT`), `AuditAppendOnlyTests` |
+| DAT-06 Development seed data | Pass | `Persistence/Seeding/DevDataSeeder.cs` (002: demo organizers, events seeded in a scope for the default organizer) | `DevDataSeederTests` |
 
 ### Integration
 
@@ -153,7 +189,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | OBS-01 Logging service interface | Pass | `ILogger<T>` with source-generated `[LoggerMessage]` methods; Serilog configured once in `Observability/LoggingSetup.cs` | `LoggingTests` |
 | OBS-02 Correlation ID in every log | Pass | `Middleware/CorrelationIdMiddleware.cs`, `CorrelationIdDelegatingHandler.cs` | `CorrelationIdTests`, `ErrorFormatTests` |
-| OBS-03 Structured JSON logs | Pass | `LoggingSetup.cs` (`Serilog.Expressions` JSON template outside Development, so `@l` is on every line; enrichers, framework noise at Warning) | `LoggingTests`; sample line in `README.md` |
+| OBS-03 Structured JSON logs | Pass | `LoggingSetup.cs` (`Serilog.Expressions` JSON template outside Development, so `@l` is on every line; enrichers, framework noise at Warning); `UserId` is the signed-in user's `sub` from 002 | `LoggingTests` (including `UserId` = `sub`, and a refused credential logged once without token or claims); sample line in `README.md` |
 | OBS-04 Health checks | Pass | `/health/live`, `/health/ready` in `UseApi`, DB check in `Infrastructure/DependencyInjection.cs`, `HealthResponseWriters.cs` | `HealthCheckTests`, `ForwardedHeadersTests` (a spoofed `X-Forwarded-For` doesn't unlock details), `DatabaseOutageTests` (503 within 10 s, recovery without restart) |
 | OBS-05 Tracing and metrics | Pass | `Observability/OpenTelemetrySetup.cs`, Npgsql tracing in `Infrastructure/DependencyInjection.cs`, `docker-compose.yml` `tracing` profile | `TracingTests` |
 | OBS-06 Graceful shutdown and cancellation | Pass | `HostOptions.ShutdownTimeout` = 30 s in `AddApi`, `CA2016` = error in `.editorconfig`, `CancellationToken` on every I/O member | Negative check (`CA2016`) |
@@ -162,10 +198,10 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
-| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 65 tests |
-| TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 89.4 %; CI coverage gate passed; negative check |
-| TST-03 Integration tests | Partial | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn, `ApiFactory`) | 144 tests. Remaining: authentication cases, feature 002 |
-| TST-04 Authorization tests | Pending | — | Feature 002 |
+| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 137 tests |
+| TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 93.5 % locally (002); 001 CI coverage gate passed; negative check |
+| TST-03 Integration tests | Pass | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn with triggers off for the reset session only, `ApiFactory` trusting `TestTokens`) | 346 tests, including `AuthenticationTests` (25), `TenantIsolationTests` (12), `RolePermissionTests` (28), the audit tests (40), `RateLimitingTests` (7), `CorsTests` (6), `StartupValidationTests` (53) |
+| TST-04 Authorization tests | Pass | `tests/Acme.Ticketing.IntegrationTests/Security/AuthorizationMatrixTests.cs` | 19 tests: every endpoint is public on purpose or bound to exactly one permission policy and listed; every protected operation → 401 without a token, 403 without the permission, 404 for another organizer's item |
 | TST-05 Architecture tests | Pass | `tests/Acme.Ticketing.ArchitectureTests` (ArchUnitNET, `Program.cs` rule) | 7 tests; negative check |
 
 ### Delivery and operations
@@ -174,5 +210,5 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | DEL-01 Local development environment | Pass | `docker-compose.yml` (PostgreSQL only by default), `.env.example`, `README.md` | `docker compose` config; quickstart walkthrough not yet run by hand (see above) |
 | DEL-02 Docker image after a successful build | Pass | `Dockerfile` (chiseled, digest-pinned, non-root), `image` job `needs: [build-test, security]` | CI `image` job (runs only after `build-test` and `security`); local `docker inspect`; container smoke run |
-| DEL-05 README and architecture docs | Partial | `README.md`, `docs/architecture.md`, `docs/adr/0001`–`0010` | Remaining: completed in feature 007 |
+| DEL-05 README and architecture docs | Partial | `README.md` (local credentials, roles, new settings), `docs/architecture.md` (security pipeline, identity, audit write path, Phase 2 seams), `docs/adr/0001`–`0014`, `docs/operations/organizers.md` | Remaining: completed in feature 007 |
 | OPS-04 Compliance report | Partial | This file | Kept current by every feature |

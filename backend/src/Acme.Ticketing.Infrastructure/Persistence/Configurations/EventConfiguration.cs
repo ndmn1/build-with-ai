@@ -1,4 +1,5 @@
 using Acme.Ticketing.Domain.Events;
+using Acme.Ticketing.Domain.Organizers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -33,6 +34,13 @@ public sealed class EventConfiguration : IEntityTypeConfiguration<Event>
         builder.Property(e => e.IsDeleted).IsRequired();
         builder.Property(e => e.DeletedAt);
         builder.Property(e => e.DeletedBy).HasMaxLength(ActorMaxLength);
+
+        // Every event belongs to a known organizer, which can't be removed while it owns events (feature 002).
+        builder.HasOne<Organizer>()
+            .WithMany()
+            .HasForeignKey(e => e.TenantId)
+            .HasConstraintName("fk_events_organizers_tenant_id")
+            .OnDelete(DeleteBehavior.Restrict);
 
         // Default list order / start-range filter, and sort by created time; ID is the tie-break.
         // No unique index on title: an organizer may repeat titles (clarification Q4).

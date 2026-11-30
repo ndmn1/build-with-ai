@@ -26,8 +26,8 @@ public sealed class GetEventTests(ApiFactory factory) : IntegrationTestBase(fact
         data["title"]!.GetValue<string>().ShouldBe(created["title"]!.GetValue<string>());
         data["startsAt"]!.GetValue<string>().ShouldBe(created["startsAt"]!.GetValue<string>());
         data["version"]!.GetValue<long>().ShouldBe(1);
-        data["createdBy"]!.GetValue<string>().ShouldBe("system");
-        data["updatedBy"]!.GetValue<string>().ShouldBe("system");
+        data["createdBy"]!.GetValue<string>().ShouldBe(DefaultUserId);
+        data["updatedBy"]!.GetValue<string>().ShouldBe(DefaultUserId);
         data["createdAt"]!.GetValue<string>().ShouldBe(data["updatedAt"]!.GetValue<string>());
         data["createdAt"]!.GetValue<string>().ShouldBe(created["createdAt"]!.GetValue<string>());
     }

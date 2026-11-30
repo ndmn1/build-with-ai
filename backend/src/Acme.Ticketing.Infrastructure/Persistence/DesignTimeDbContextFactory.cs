@@ -18,8 +18,11 @@ public sealed class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<Tic
         return new TicketingDbContext(builder.Options, new DesignTimeTenantContext());
     }
 
+    /// <summary>Design time never queries, so no organizer is needed.</summary>
     private sealed class DesignTimeTenantContext : ITenantContext
     {
         public Guid TenantId => Guid.Empty;
+
+        public bool HasTenant => false;
     }
 }

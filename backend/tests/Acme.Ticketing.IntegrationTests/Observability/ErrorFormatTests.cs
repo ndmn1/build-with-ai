@@ -107,7 +107,7 @@ public sealed class ErrorFormatTests(ApiFactory factory) : IntegrationTestBase(f
     public async Task Production_500_hides_exception_details()
     {
         await using var production = new ApiFactory(new ApiFactoryOptions { Environment = "Production" });
-        using var client = production.CreateClient();
+        using var client = production.CreateClient(TestTokens.DefaultAdmin());
 
         var response = await client.GetAsync("/api/test/throw");
 
@@ -128,7 +128,7 @@ public sealed class ErrorFormatTests(ApiFactory factory) : IntegrationTestBase(f
         {
             Settings = new Dictionary<string, string?> { ["RequestLimits:TimeoutSeconds"] = "1" },
         });
-        using var client = timeouts.CreateClient();
+        using var client = timeouts.CreateClient(TestTokens.DefaultAdmin());
 
         var response = await AssertProblemAsync(() => client.GetAsync("/api/test/slow"), HttpStatusCode.GatewayTimeout, timeouts);
 

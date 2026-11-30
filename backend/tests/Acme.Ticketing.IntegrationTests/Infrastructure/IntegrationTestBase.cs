@@ -4,26 +4,56 @@ using System.Text.Json.Nodes;
 
 namespace Acme.Ticketing.IntegrationTests.Infrastructure;
 
-/// <summary>Starts each test with an empty database, no captured logs and a fresh client.</summary>
+/// <summary>
+/// Starts each test with an empty database (organizers A and B only), no captured logs and fresh clients.
+/// <see cref="Client"/> is an <c>organizer-admin</c> of organizer A (research R36).
+/// </summary>
 public abstract class IntegrationTestBase(ApiFactory factory) : IClassFixture<ApiFactory>, IAsyncLifetime
 {
+    public const string DefaultUserId = "test-admin";
+
+    public const string DefaultDisplayName = "Test Admin";
+
+    private readonly List<HttpClient> _clients = [];
+
     protected ApiFactory Factory { get; } = factory;
 
+    /// <summary>Signed in as <see cref="DefaultUserId"/>, <c>organizer-admin</c> of organizer A.</summary>
     protected HttpClient Client { get; private set; } = null!;
+
+    /// <summary>Sends no credential.</summary>
+    protected HttpClient AnonymousClient { get; private set; } = null!;
 
     public virtual async ValueTask InitializeAsync()
     {
         // Creating the client starts the host (and its dev seeder) before the reset empties the tables.
-        Client = Factory.CreateClient();
+        Client = ClientWithToken(TestTokens.For(DefaultUserId, ApiFactory.DefaultTenantId, [TestTokens.OrganizerAdmin], DefaultDisplayName));
+        AnonymousClient = ClientWithToken(null);
         await Factory.ResetDatabaseAsync();
         Factory.Logs.Clear();
     }
 
     public virtual ValueTask DisposeAsync()
     {
-        Client.Dispose();
+        foreach (var client in _clients)
+        {
+            client.Dispose();
+        }
+
         GC.SuppressFinalize(this);
         return ValueTask.CompletedTask;
+    }
+
+    /// <summary>A client signed in as <paramref name="userId"/> of <paramref name="tenantId"/> with <paramref name="roles"/>.</summary>
+    protected HttpClient ClientFor(string userId, Guid tenantId, IEnumerable<string> roles, string? displayName = null) =>
+        ClientWithToken(TestTokens.For(userId, tenantId, roles, displayName));
+
+    /// <summary>A client that sends <paramref name="token"/> as is, or no credential when it is null.</summary>
+    protected HttpClient ClientWithToken(string? token)
+    {
+        var client = Factory.CreateClient(token);
+        _clients.Add(client);
+        return client;
     }
 
     protected static async Task<JsonNode> ReadJsonAsync(HttpResponseMessage response) =>

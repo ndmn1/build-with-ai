@@ -50,11 +50,13 @@ public sealed class SecurityHeadersTests(ApiFactory factory) : IntegrationTestBa
         });
 
         using var http = staging.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("http://api.test"), AllowAutoRedirect = false });
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", TestTokens.DefaultAdmin());
         var redirect = await http.GetAsync("/api/v1/events");
         redirect.StatusCode.ShouldBe(HttpStatusCode.TemporaryRedirect);
         redirect.Headers.Location.ShouldBe(new Uri("https://api.test/api/v1/events"));
 
         using var https = staging.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://api.test"), AllowAutoRedirect = false });
+        https.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", TestTokens.DefaultAdmin());
         var secure = await https.GetAsync("/api/v1/events");
         secure.StatusCode.ShouldBe(HttpStatusCode.OK);
         secure.Headers.Contains("Strict-Transport-Security").ShouldBeTrue();
@@ -70,10 +72,12 @@ public sealed class SecurityHeadersTests(ApiFactory factory) : IntegrationTestBa
         });
 
         using var http = development.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("http://api.test"), AllowAutoRedirect = false });
+        http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", TestTokens.DefaultAdmin());
         var response = await http.GetAsync("/api/v1/events");
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
 
         using var https = development.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://api.test"), AllowAutoRedirect = false });
+        https.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", TestTokens.DefaultAdmin());
         (await https.GetAsync("/api/v1/events")).Headers.Contains("Strict-Transport-Security").ShouldBeFalse();
     }
 }

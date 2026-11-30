@@ -25,10 +25,13 @@ public sealed class ApiDocsTests
     public async Task Docs_are_hidden_in_production_by_default()
     {
         await using var factory = new ApiFactory(new ApiFactoryOptions { Environment = "Production" });
-        using var client = factory.CreateClient();
+        using var signedIn = factory.CreateClient(TestTokens.DefaultAdmin());
+        using var anonymous = factory.CreateClient();
 
-        (await client.GetAsync("/swagger/v1/swagger.json")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
-        (await client.GetAsync("/swagger/index.html")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        // Not served: a signed-in caller finds nothing, and an anonymous one is refused first (FR-112).
+        (await signedIn.GetAsync("/swagger/v1/swagger.json")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await signedIn.GetAsync("/swagger/index.html")).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await anonymous.GetAsync("/swagger/v1/swagger.json")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
     }
 
     [Fact]
@@ -46,18 +49,17 @@ public sealed class ApiDocsTests
     }
 
     [Fact]
-    public async Task Document_defines_a_bearer_scheme_applied_to_no_operation()
+    public async Task Document_defines_a_bearer_scheme_applied_per_operation_not_globally()
     {
         var document = await GetDocumentAsync();
 
         var scheme = document["components"]!["securitySchemes"]!["Bearer"]!;
         scheme["type"]!.GetValue<string>().ShouldBe("http");
         scheme["scheme"]!.GetValue<string>().ShouldBe("bearer");
+
+        // Feature 002 applies it to each protected operation (SecurityOpenApiTests), never to the whole document.
         document["security"].ShouldBeNull();
-        foreach (var operation in Operations(document))
-        {
-            operation["security"].ShouldBeNull();
-        }
+        Operations(document).ShouldAllBe(operation => operation["security"] != null);
     }
 
     [Fact]

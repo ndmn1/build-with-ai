@@ -16,7 +16,7 @@ public sealed class ForwardedHeadersTests(ApiFactory factory) : IntegrationTestB
     public async Task A_spoofed_forwarded_address_from_an_untrusted_caller_does_not_unlock_detailed_health()
     {
         await using var behindProxy = BehindProxy();
-        using var client = behindProxy.CreateClient();
+        using var client = behindProxy.CreateClient(TestTokens.DefaultAdmin());
 
         using var request = HealthRequest(callerIp: "203.0.113.5", forwardedFor: "127.0.0.1");
 
@@ -30,7 +30,7 @@ public sealed class ForwardedHeadersTests(ApiFactory factory) : IntegrationTestB
     public async Task A_trusted_proxy_forwards_the_client_address()
     {
         await using var behindProxy = BehindProxy();
-        using var client = behindProxy.CreateClient();
+        using var client = behindProxy.CreateClient(TestTokens.DefaultAdmin());
 
         using var internalRequest = HealthRequest(callerIp: TrustedProxy, forwardedFor: "127.0.0.1");
         using var externalRequest = HealthRequest(callerIp: TrustedProxy, forwardedFor: "203.0.113.5");
@@ -46,7 +46,7 @@ public sealed class ForwardedHeadersTests(ApiFactory factory) : IntegrationTestB
     public async Task A_forwarded_host_is_ignored_even_from_a_trusted_proxy()
     {
         await using var behindProxy = BehindProxy();
-        using var client = behindProxy.CreateClient();
+        using var client = behindProxy.CreateClient(TestTokens.DefaultAdmin());
         var start = DateTimeOffset.UtcNow.AddDays(10);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/events")
         {

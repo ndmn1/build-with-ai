@@ -19,6 +19,7 @@ public sealed class ProblemDetailsOperationFilter : IOperationFilter
         (StatusCodes.Status409Conflict, "The change conflicts with the current state (for example a stale version).", typeof(ProblemDetails)),
         (StatusCodes.Status413PayloadTooLarge, "The request body is over the limit.", typeof(ProblemDetails)),
         (StatusCodes.Status415UnsupportedMediaType, "The request content type is not supported.", typeof(ProblemDetails)),
+        (StatusCodes.Status429TooManyRequests, "Too many requests; wait the number of seconds in the Retry-After header.", typeof(ProblemDetails)),
         (StatusCodes.Status500InternalServerError, "An unexpected error occurred.", typeof(ProblemDetails)),
         (StatusCodes.Status504GatewayTimeout, "The request took longer than the configured timeout.", typeof(ProblemDetails)),
     ];

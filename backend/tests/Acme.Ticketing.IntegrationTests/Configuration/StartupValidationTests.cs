@@ -8,8 +8,6 @@ public sealed class StartupValidationTests
 {
     [Theory]
     [InlineData("Database:ConnectionString", "", "Database:ConnectionString")]
-    [InlineData("Tenancy:DefaultTenantId", "", "Tenancy:DefaultTenantId")]
-    [InlineData("Tenancy:DefaultTenantId", "00000000-0000-0000-0000-000000000000", "Tenancy:DefaultTenantId")]
     [InlineData("Database:Provider", "SqlServer", "Database:Provider")]
     [InlineData("RequestLimits:MaxRequestBodySizeBytes", "1023", "RequestLimits:MaxRequestBodySizeBytes")]
     [InlineData("RequestLimits:MaxRequestBodySizeBytes", "104857601", "RequestLimits:MaxRequestBodySizeBytes")]
@@ -21,6 +19,14 @@ public sealed class StartupValidationTests
     [InlineData("HttpsRedirection:HttpsPort", "65536", "HttpsRedirection:HttpsPort")]
     [InlineData("ForwardedHeaders:KnownNetworks:0", "10.0.0.0/33", "ForwardedHeaders:KnownNetworks")]
     [InlineData("ForwardedHeaders:Enabled", "true", "ForwardedHeaders:KnownNetworks")]
+    [InlineData("RateLimiting:Authenticated:PermitLimit", "0", "RateLimiting:Authenticated:PermitLimit")]
+    [InlineData("RateLimiting:Authenticated:PermitLimit", "100001", "RateLimiting:Authenticated:PermitLimit")]
+    [InlineData("RateLimiting:Authenticated:WindowSeconds", "0", "RateLimiting:Authenticated:WindowSeconds")]
+    [InlineData("RateLimiting:Authenticated:WindowSeconds", "3601", "RateLimiting:Authenticated:WindowSeconds")]
+    [InlineData("RateLimiting:Anonymous:PermitLimit", "0", "RateLimiting:Anonymous:PermitLimit")]
+    [InlineData("RateLimiting:Anonymous:PermitLimit", "100001", "RateLimiting:Anonymous:PermitLimit")]
+    [InlineData("RateLimiting:Anonymous:WindowSeconds", "0", "RateLimiting:Anonymous:WindowSeconds")]
+    [InlineData("RateLimiting:Anonymous:WindowSeconds", "3601", "RateLimiting:Anonymous:WindowSeconds")]
     public void Startup_fails_naming_the_invalid_setting(string key, string value, string expectedKeyInMessage)
     {
         var failure = StartupFailure(new ApiFactoryOptions
@@ -29,6 +35,135 @@ public sealed class StartupValidationTests
         });
 
         failure.Message.ShouldContain(expectedKeyInMessage);
+    }
+
+    /// <summary>contracts/configuration.md "Authentication" and "Identity claims" (FR-102, FR-105, CB-04).</summary>
+    [Theory]
+    [InlineData("Production", "Authentication:Schemes:Bearer:Authority", "", "Authentication:Schemes:Bearer:Authority")]
+    [InlineData("Staging", "Authentication:Schemes:Bearer:Authority", "", "Authentication:Schemes:Bearer:Authority")]
+    [InlineData("Production", "Authentication:Schemes:Bearer:Authority", "http://login.example.com/realms/acme", "Authentication:Schemes:Bearer:Authority")]
+    [InlineData("Production", "Authentication:Schemes:Bearer:Authority", "login.example.com", "Authentication:Schemes:Bearer:Authority")]
+    [InlineData("Production", "Authentication:Schemes:Bearer:SigningKeys:0:Value", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "Authentication:Schemes:Bearer:SigningKeys")]
+    [InlineData("Staging", "Authentication:Schemes:Bearer:SigningKeys:0:Value", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", "Authentication:Schemes:Bearer:SigningKeys")]
+    [InlineData("Production", "Authentication:Schemes:Bearer:RequireHttpsMetadata", "false", "Authentication:Schemes:Bearer:RequireHttpsMetadata")]
+    [InlineData("Testing", "Authentication:Schemes:Bearer:ValidAudiences:0", "", "Authentication:Schemes:Bearer:ValidAudiences")]
+    [InlineData("Production", "Authentication:Schemes:Bearer:ValidAudiences:0", " ", "Authentication:Schemes:Bearer:ValidAudiences")]
+    [InlineData("Testing", "Identity:Claims:UserId", "", "Identity:Claims:UserId")]
+    [InlineData("Testing", "Identity:Claims:DisplayName", "", "Identity:Claims:DisplayName")]
+    [InlineData("Testing", "Identity:Claims:Tenant", " ", "Identity:Claims:Tenant")]
+    [InlineData("Testing", "Identity:Claims:Roles", "", "Identity:Claims:Roles")]
+    [InlineData("Testing", "Identity:ClockSkewSeconds", "-1", "Identity:ClockSkewSeconds")]
+    [InlineData("Testing", "Identity:ClockSkewSeconds", "301", "Identity:ClockSkewSeconds")]
+    public void Startup_fails_naming_an_invalid_authentication_setting(string environment, string key, string value, string expectedKeyInMessage)
+    {
+        var failure = StartupFailure(new ApiFactoryOptions
+        {
+            Environment = environment,
+            Settings = new Dictionary<string, string?> { [key] = value },
+        });
+
+        failure.Message.ShouldContain(expectedKeyInMessage);
+    }
+
+    [Theory]
+    [InlineData("Development")]
+    [InlineData("Testing")]
+    public void Local_signing_keys_and_plain_http_metadata_are_accepted_in_development_and_testing(string environment)
+    {
+        using var factory = new ApiFactory(new ApiFactoryOptions
+        {
+            Environment = environment,
+            Settings = new Dictionary<string, string?>
+            {
+                ["Authentication:Schemes:Bearer:Authority"] = "http://localhost:8080/realms/acme",
+                ["Authentication:Schemes:Bearer:RequireHttpsMetadata"] = "false",
+            },
+        });
+
+        factory.CreateClient().Dispose();
+    }
+
+    /// <summary>contracts/configuration.md "Removed": the organizer comes from the credential now (FR-124).</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("00000000-0000-0000-0000-000000000000")]
+    [InlineData("not-a-guid")]
+    [InlineData("0193f1d2-0000-7000-8000-0000000000ff")]
+    public void A_leftover_default_tenant_setting_is_ignored(string value)
+    {
+        using var factory = new ApiFactory(new ApiFactoryOptions
+        {
+            Settings = new Dictionary<string, string?> { ["Tenancy:DefaultTenantId"] = value },
+        });
+
+        factory.CreateClient().Dispose();
+    }
+
+    /// <summary>contracts/configuration.md "CORS" (US6-4, FR-123, API-12).</summary>
+    [Theory]
+    [InlineData("https://portal.acme.example/app")]
+    [InlineData("https://portal.acme.example/")]
+    [InlineData("https://portal.acme.example?x=1")]
+    [InlineData("ftp://portal.acme.example")]
+    [InlineData("portal.acme.example")]
+    [InlineData("")]
+    public void Startup_fails_on_an_origin_that_is_not_a_bare_http_origin(string origin)
+    {
+        var failure = StartupFailure(new ApiFactoryOptions
+        {
+            Settings = new Dictionary<string, string?> { ["Cors:AllowedOrigins:0"] = origin },
+        });
+
+        failure.Message.ShouldContain("Cors:AllowedOrigins");
+    }
+
+    [Fact]
+    public void Startup_fails_when_any_origin_is_allowed_with_credentials()
+    {
+        var failure = StartupFailure(new ApiFactoryOptions
+        {
+            Settings = new Dictionary<string, string?>
+            {
+                ["Cors:AllowedOrigins:0"] = "*",
+                ["Cors:AllowCredentials"] = "true",
+            },
+        });
+
+        failure.Message.ShouldContain("Cors:AllowedOrigins");
+        failure.Message.ShouldContain("Cors:AllowCredentials");
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("86401")]
+    public void Startup_fails_on_a_preflight_max_age_out_of_range(string value)
+    {
+        var failure = StartupFailure(new ApiFactoryOptions
+        {
+            Settings = new Dictionary<string, string?> { ["Cors:PreflightMaxAgeSeconds"] = value },
+        });
+
+        failure.Message.ShouldContain("Cors:PreflightMaxAgeSeconds");
+    }
+
+    [Fact]
+    public void Any_origin_without_credentials_and_listed_origins_with_credentials_are_accepted()
+    {
+        using (var anyOrigin = new ApiFactory(new ApiFactoryOptions { Settings = new Dictionary<string, string?> { ["Cors:AllowedOrigins:0"] = "*" } }))
+        {
+            anyOrigin.CreateClient().Dispose();
+        }
+
+        using var listed = new ApiFactory(new ApiFactoryOptions
+        {
+            Settings = new Dictionary<string, string?>
+            {
+                ["Cors:AllowedOrigins:0"] = "https://portal.acme.example",
+                ["Cors:AllowedOrigins:1"] = "http://localhost:3000",
+                ["Cors:AllowCredentials"] = "true",
+            },
+        });
+        listed.CreateClient().Dispose();
     }
 
     [Fact]
