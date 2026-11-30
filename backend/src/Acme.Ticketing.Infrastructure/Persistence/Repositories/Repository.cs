@@ -24,7 +24,9 @@ public class Repository<T>(TicketingDbContext dbContext) : IRepository<T>
         ArgumentNullException.ThrowIfNull(page);
         var query = Set.AsNoTracking();
         var total = await query.CountAsync(cancellationToken);
-        var items = await query.OrderBy(e => e.Id).Skip(page.Skip).Take(page.PageSize).ToListAsync(cancellationToken);
+        List<T> items = page.SkipWithin(total) is { } skip
+            ? await query.OrderBy(e => e.Id).Skip(skip).Take(page.PageSize).ToListAsync(cancellationToken)
+            : [];
         return new PagedResult<T>(items, page.Page, page.PageSize, total);
     }
 

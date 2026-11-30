@@ -50,6 +50,22 @@ public sealed class ListEventsTests(ApiFactory factory) : IntegrationTestBase(fa
         meta["totalPages"]!.GetValue<int>().ShouldBe(2);
     }
 
+    [Theory]
+    [InlineData(20)]
+    [InlineData(100)]
+    public async Task The_largest_page_number_is_empty_with_correct_meta_not_an_overflow(int pageSize)
+    {
+        await InsertManyAsync(3);
+
+        var (data, meta) = await ListAsync($"/api/v1/events?page={int.MaxValue}&pageSize={pageSize}");
+
+        data.ShouldBeEmpty();
+        meta["page"]!.GetValue<int>().ShouldBe(int.MaxValue);
+        meta["pageSize"]!.GetValue<int>().ShouldBe(pageSize);
+        meta["totalCount"]!.GetValue<int>().ShouldBe(3);
+        meta["totalPages"]!.GetValue<int>().ShouldBe(1);
+    }
+
     [Fact]
     public async Task No_match_returns_an_empty_list_with_zero_pages()
     {

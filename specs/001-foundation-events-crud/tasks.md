@@ -400,3 +400,9 @@ Task: "TracingTests in tests/Acme.Ticketing.IntegrationTests/Observability/Traci
 ## Phase 14: Convergence
 
 - [X] T122 Fix the error-response count in `docs/adr/0008-swashbuckle-with-asp-versioning.md` "Consequences": it still says the ProblemDetails filter adds "all seven error responses" to every operation, but since T121 `ProblemDetailsOperationFilter` adds eight (400/404/405/409/413/415/500/504), as the same ADR's Decision section and research R11 already say. Make the wording match the filter, per T121, DEL-05 (ADRs kept accurate), research R11 (partial)
+
+---
+
+## Phase 15: Convergence
+
+- [X] T123 Make a very large `page` return an empty page instead of a 500. `EventRepository.SearchAsync` in `src/Acme.Ticketing.Infrastructure/Persistence/Repositories/EventRepository.cs` (and `PageRequest.Skip` in `src/Acme.Ticketing.Application/Common/PageRequest.cs`) compute the offset as `(Page - 1) * PageSize` in unchecked `int` arithmetic, and the validator only requires `page ≥ 1`. So `GET /api/v1/events?page=2147483647` (page size 20) wraps to `OFFSET -40`, PostgreSQL rejects it, and the caller gets 500 instead of the empty list with correct `meta` that the edge case requires for "a page number beyond the last page". Compute the offset without overflow (for example in `long`, and return no items without querying when the offset is past `totalCount`), or cap `page` in `ListEventsRequestValidator` with a 400 naming `page`. Pick one, record it in `contracts/events-api.md` List, and add an integration test in `tests/Acme.Ticketing.IntegrationTests/Events/ListEventsTests.cs` for `page=2147483647` with the default and maximum page sizes. If the offset is clamped, add a unit test for it. Per Edge Cases (page beyond the last page), FR-025, US3/AC4 (contradicts)

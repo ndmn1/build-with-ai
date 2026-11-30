@@ -89,7 +89,8 @@ Response 200:
 ```
 
 A page beyond the last, or no matches, gives `data: []` with correct `meta` (`totalPages` is 0 when
-`totalCount` is 0). Invalid values or unknown parameters → 400 ProblemDetails naming the parameter.
+`totalCount` is 0). This holds up to the largest `page` (2 147 483 647): the offset is computed without
+overflow, and a page that starts after the last match returns `data: []` without querying for items. Invalid values or unknown parameters → 400 ProblemDetails naming the parameter.
 
 ### Update: `PUT /api/v1/events/{id}`
 

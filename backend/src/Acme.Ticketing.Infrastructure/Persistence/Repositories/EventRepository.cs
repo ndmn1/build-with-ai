@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Acme.Ticketing.Application.Common;
 using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Domain.Common;
 using Acme.Ticketing.Domain.Events;
@@ -41,6 +42,13 @@ public sealed class EventRepository(TicketingDbContext dbContext) : Repository<E
 
         var total = await events.CountAsync(cancellationToken);
 
+        // A page that starts after the last match is empty: skip the query, and never compute an offset
+        // that overflows an int (page=2147483647 would otherwise become a negative OFFSET and a 500).
+        if (new PageRequest(query.Page, query.PageSize).SkipWithin(total) is not { } skip)
+        {
+            return ([], total);
+        }
+
         var ordered = (query.SortField, query.SortDescending) switch
         {
             (EventSortField.Title, false) => events.OrderBy(e => e.Title),
@@ -53,7 +61,7 @@ public sealed class EventRepository(TicketingDbContext dbContext) : Repository<E
 
         var items = await ordered
             .ThenBy(e => e.Id)
-            .Skip((query.Page - 1) * query.PageSize)
+            .Skip(skip)
             .Take(query.PageSize)
             .ToListAsync(cancellationToken);
 

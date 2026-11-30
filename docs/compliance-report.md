@@ -30,10 +30,10 @@ and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
 | `dotnet restore --locked-mode` | Pass |
 | `dotnet format --verify-no-changes` | Pass (no changes) |
 | `dotnet build -c Release` | Pass, 0 warnings, 0 errors |
-| Unit tests | 55 passed |
+| Unit tests | 65 passed |
 | Architecture tests | 7 passed |
-| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 142 passed |
-| Line coverage, Domain + Application (gate 80 %) | **88.1 %** (Application 89.1 %, Domain 86.4 %; 133 of 151 lines), branch 100 % |
+| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 144 passed |
+| Line coverage, Domain + Application (gate 80 %) | **89.4 %** (Application 91.3 %, Domain 86.4 %; 136 of 152 lines), branch 100 % |
 | SC-005 performance, 10 000 events, 200 requests each | list p95 **13.3 ms**, get-by-ID p95 **3.1 ms** (target < 1 s) |
 | SC-003 concurrency, 50 iterations of two parallel PUTs | exactly one 200 and one 409 every time; final version 2 |
 | FR-028 delete concurrency, 50 iterations each (`DeleteConcurrencyTests`) | two parallel DELETEs: one 204 and one 404 every time, version 2; PUT + DELETE: DELETE always 204, event deleted |
@@ -108,7 +108,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | API-06 Same error format | Pass | `ProblemDetailsSetup.cs`, `GlobalExceptionHandler.cs`, `ModelBindingProblemFactory.cs`, status code pages | `ErrorFormatTests` (400, 404, 405, 409, 413, 415, 500, 504). 401/403/422/429 arrive with 002 and 004 |
 | API-07 Central error handler | Pass | `GlobalExceptionHandler.cs`, `ErrorResponseLoggingMiddleware.cs` | `ErrorFormatTests` (logged exactly once; Production 500 hides details), `DatabaseOutageTests` |
 | API-08 Mapping between layers | Pass | `Api/Mapping/EventsApiMapper.cs`, `Application/Events/EventMapper.cs` (Mapperly); command → entity via `Event.Create` / `Update` | `EventsOpenApiTests.Only_http_contract_types_appear_in_the_schemas`, `GetEventTests` (no tenant or deletion fields) |
-| API-09 Pagination, filtering, sorting | Pass | `ListEventsRequest.cs`, `AllowedQueryParametersAttribute.cs`, `EventRepository.SearchAsync` | `ListEventsTests` (including title + start range + sort in one query with the ID tie-break), `EventServiceListTests`, `EventsPerformanceTests` |
+| API-09 Pagination, filtering, sorting | Pass | `ListEventsRequest.cs`, `AllowedQueryParametersAttribute.cs`, `EventRepository.SearchAsync` | `ListEventsTests` (including title + start range + sort in one query with the ID tie-break, and `page=2147483647` returning an empty page instead of an overflow), `PageRequestTests`, `EventServiceListTests`, `EventsPerformanceTests` |
 | API-10 Idempotency | Pending | — | Feature 004 |
 | API-11 Rate limiting | Pending | — | Feature 002 |
 | API-12 CORS | Pending | — | Feature 002 |
@@ -162,9 +162,9 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
-| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 55 tests |
-| TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 88.1 %; CI coverage gate passed; negative check |
-| TST-03 Integration tests | Partial | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn, `ApiFactory`) | 142 tests. Remaining: authentication cases, feature 002 |
+| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 65 tests |
+| TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 89.4 %; CI coverage gate passed; negative check |
+| TST-03 Integration tests | Partial | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn, `ApiFactory`) | 144 tests. Remaining: authentication cases, feature 002 |
 | TST-04 Authorization tests | Pending | — | Feature 002 |
 | TST-05 Architecture tests | Pass | `tests/Acme.Ticketing.ArchitectureTests` (ArchUnitNET, `Program.cs` rule) | 7 tests; negative check |
 
