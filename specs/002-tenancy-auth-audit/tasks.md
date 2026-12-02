@@ -338,3 +338,10 @@ Task: "CurrentUserTests in tests/Acme.Ticketing.UnitTests/Application/Identity/C
 - Commit in meaningful units using the CLAUDE.md commit format (for example one commit per completed story).
 - No Phase 2/3 deferred code (cache, service-to-service auth, shared rate-limit store, retention job) belongs in this feature (plan.md Constitution Check "Phase 2 / 3 deferrals").
 - `IAuditTrail.Record(...)` for non-CRUD actions is not built here (research R29); later features add it.
+
+---
+
+## Phase 10: Convergence
+
+- [X] T088 Add to `tests/Acme.Ticketing.IntegrationTests/Observability/LoggingTests.cs`: a 403 (a `door-staff` POST to `/api/v1/events`) and a 429 (own `ApiFactory` with a permit limit of 1) are each logged exactly once at Warning with their correlation ID, and the output contains no token text or claim values; today only the 401 case is asserted per spec edge case "fails authentication or authorization … logged once without the credential's content" and FR-125 (partial)
+- [X] T089 Correct the `DEL-01` row of `docs/compliance-report.md`: replace "quickstart walkthrough not yet run by hand (see above)" with a reference to the "Quickstart walkthrough (T087)" results recorded in the same report per `OPS-04` / T087 (partial)

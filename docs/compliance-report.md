@@ -32,7 +32,7 @@ and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
 | `dotnet build -c Release` | Pass, 0 warnings, 0 errors |
 | Unit tests | 137 passed |
 | Architecture tests | 7 passed |
-| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 346 passed |
+| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 348 passed |
 | Line coverage, Domain + Application (gate 80 %) | **93.5 %** (Application 95.2 %, Domain 90.9 %), branch 98.5 % |
 | SC-107 performance, 10 000 events, 200 requests each, with a token | list p95 **15.0 ms**, get-by-ID p95 **6.0 ms** (target < 1 s) |
 | SC-110 performance, 10 000 audit records, 200 requests each | unfiltered list p95 **12.3 ms**, filtered list p95 **11.3 ms** (target < 1 s) |
@@ -156,7 +156,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
-| SEC-01 Authentication | Pass | `Api/Security/AuthenticationSetup.cs`, `JwtBearerSettings.cs`, `IdentityOptions.cs`, `RequestIdentityMiddleware.cs`, `Application/Identity/CurrentUser.cs`; `appsettings*.json` (no keys); `dotnet user-jwts` locally (README "Local credentials") | `AuthenticationTests` (no, expired, wrongly signed, wrong issuer/audience, no or over-long `sub`, malformed → 401 with `invalid_token` and no details; unreachable identity provider still ready; actor = `sub`; a token valid at request start is honoured), `LoggingTests` (401 logged once, no token or claims), `StartupValidationTests` (authority, keys, metadata, audience, claims, skew), `CurrentUserTests`, quickstart §1–§2 and §8 |
+| SEC-01 Authentication | Pass | `Api/Security/AuthenticationSetup.cs`, `JwtBearerSettings.cs`, `IdentityOptions.cs`, `RequestIdentityMiddleware.cs`, `Application/Identity/CurrentUser.cs`; `appsettings*.json` (no keys); `dotnet user-jwts` locally (README "Local credentials") | `AuthenticationTests` (no, expired, wrongly signed, wrong issuer/audience, no or over-long `sub`, malformed → 401 with `invalid_token` and no details; unreachable identity provider still ready; actor = `sub`; a token valid at request start is honoured), `LoggingTests` (401, 403 and 429 each logged once, no token or claims), `StartupValidationTests` (authority, keys, metadata, audience, claims, skew), `CurrentUserTests`, quickstart §1–§2 and §8 |
 | SEC-02 Authorization | Pass | `Application/Identity/Permissions.cs`, `Roles.cs`, `RolePermissions.cs`; `Api/Security/AuthorizationSetup.cs` (fallback + one policy per permission), `PermissionRequirement.cs`, `ActiveOrganizerRequirement.cs`; `[Authorize(Policy = …)]` on every action | `RolePermissionsTests`, `RolePermissionTests` (the full role × operation table, `guest`, 403 before 404 and before 400), `AuthorizationMatrixTests`, quickstart §4 |
 | SEC-04 Secrets in deployed environments | Pending | Settings come from the environment; no secret in the image | When a deployed environment exists (by 007) |
 | SEC-05 Masking in logs | Pass | `Observability/SensitiveDataMasking.cs`, `Options/LoggingMaskOptions.cs`; no body logging | `LoggingTests` |
@@ -189,7 +189,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | OBS-01 Logging service interface | Pass | `ILogger<T>` with source-generated `[LoggerMessage]` methods; Serilog configured once in `Observability/LoggingSetup.cs` | `LoggingTests` |
 | OBS-02 Correlation ID in every log | Pass | `Middleware/CorrelationIdMiddleware.cs`, `CorrelationIdDelegatingHandler.cs` | `CorrelationIdTests`, `ErrorFormatTests` |
-| OBS-03 Structured JSON logs | Pass | `LoggingSetup.cs` (`Serilog.Expressions` JSON template outside Development, so `@l` is on every line; enrichers, framework noise at Warning); `UserId` is the signed-in user's `sub` from 002 | `LoggingTests` (including `UserId` = `sub`, and a refused credential logged once without token or claims); sample line in `README.md` |
+| OBS-03 Structured JSON logs | Pass | `LoggingSetup.cs` (`Serilog.Expressions` JSON template outside Development, so `@l` is on every line; enrichers, framework noise at Warning); `UserId` is the signed-in user's `sub` from 002 | `LoggingTests` (including `UserId` = `sub`, and a 401, a 403 and a 429 each logged once at Warning without token or claims); sample line in `README.md` |
 | OBS-04 Health checks | Pass | `/health/live`, `/health/ready` in `UseApi`, DB check in `Infrastructure/DependencyInjection.cs`, `HealthResponseWriters.cs` | `HealthCheckTests`, `ForwardedHeadersTests` (a spoofed `X-Forwarded-For` doesn't unlock details), `DatabaseOutageTests` (503 within 10 s, recovery without restart) |
 | OBS-05 Tracing and metrics | Pass | `Observability/OpenTelemetrySetup.cs`, Npgsql tracing in `Infrastructure/DependencyInjection.cs`, `docker-compose.yml` `tracing` profile | `TracingTests` |
 | OBS-06 Graceful shutdown and cancellation | Pass | `HostOptions.ShutdownTimeout` = 30 s in `AddApi`, `CA2016` = error in `.editorconfig`, `CancellationToken` on every I/O member | Negative check (`CA2016`) |
@@ -200,7 +200,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 137 tests |
 | TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 93.5 % locally (002); 001 CI coverage gate passed; negative check |
-| TST-03 Integration tests | Pass | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn with triggers off for the reset session only, `ApiFactory` trusting `TestTokens`) | 346 tests, including `AuthenticationTests` (25), `TenantIsolationTests` (12), `RolePermissionTests` (28), the audit tests (40), `RateLimitingTests` (7), `CorsTests` (6), `StartupValidationTests` (53) |
+| TST-03 Integration tests | Pass | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn with triggers off for the reset session only, `ApiFactory` trusting `TestTokens`) | 348 tests, including `AuthenticationTests` (25), `TenantIsolationTests` (12), `RolePermissionTests` (28), the audit tests (40), `RateLimitingTests` (7), `CorsTests` (6), `StartupValidationTests` (53) |
 | TST-04 Authorization tests | Pass | `tests/Acme.Ticketing.IntegrationTests/Security/AuthorizationMatrixTests.cs` | 19 tests: every endpoint is public on purpose or bound to exactly one permission policy and listed; every protected operation → 401 without a token, 403 without the permission, 404 for another organizer's item |
 | TST-05 Architecture tests | Pass | `tests/Acme.Ticketing.ArchitectureTests` (ArchUnitNET, `Program.cs` rule) | 7 tests; negative check |
 
@@ -208,7 +208,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
-| DEL-01 Local development environment | Pass | `docker-compose.yml` (PostgreSQL only by default), `.env.example`, `README.md` | `docker compose` config; quickstart walkthrough not yet run by hand (see above) |
+| DEL-01 Local development environment | Pass | `docker-compose.yml` (PostgreSQL only by default), `.env.example`, `README.md` | `docker compose` config; quickstart walkthrough run by hand, see "Quickstart walkthrough (T087)" above (§1 ready in 36 s) |
 | DEL-02 Docker image after a successful build | Pass | `Dockerfile` (chiseled, digest-pinned, non-root), `image` job `needs: [build-test, security]` | CI `image` job (runs only after `build-test` and `security`); local `docker inspect`; container smoke run |
 | DEL-05 README and architecture docs | Partial | `README.md` (local credentials, roles, new settings), `docs/architecture.md` (security pipeline, identity, audit write path, Phase 2 seams), `docs/adr/0001`–`0014`, `docs/operations/organizers.md` | Remaining: completed in feature 007 |
 | OPS-04 Compliance report | Partial | This file | Kept current by every feature |
