@@ -1,7 +1,7 @@
 namespace Acme.Ticketing.Application.Identity;
 
 /// <summary>
-/// The named permissions operations require (SEC-02, FR-111). Each is also the name of the authorization
+/// The named permissions operations require (SEC-02, FR-111, FR-220). Each is also the name of the authorization
 /// policy that checks it. New operations reuse these or add a constant here.
 /// </summary>
 public static class Permissions
@@ -12,5 +12,14 @@ public static class Permissions
 
     public const string AuditRead = "audit:read";
 
-    public static IReadOnlyList<string> All { get; } = [EventsRead, EventsWrite, AuditRead];
+    public const string VenuesRead = "venues:read";
+
+    public const string VenuesWrite = "venues:write";
+
+    public const string TicketTypesRead = "ticket-types:read";
+
+    public const string TicketTypesWrite = "ticket-types:write";
+
+    public static IReadOnlyList<string> All { get; } =
+        [EventsRead, EventsWrite, AuditRead, VenuesRead, VenuesWrite, TicketTypesRead, TicketTypesWrite];
 }

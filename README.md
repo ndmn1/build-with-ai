@@ -5,7 +5,9 @@ and sell tickets, attendees buy them, and door staff check attendees in.
 
 The API is an ASP.NET Core 10 Web API built with Clean Architecture. Feature 001 provides the
 foundation (settings, error format, logging, tracing, health, CI, container image) and **Events**,
-the reference create/read/list/update/delete resource.
+the reference create/read/list/update/delete resource. Feature 002 adds sign-in, organizer isolation,
+permissions and the audit trail; feature 003 adds **Venues**, an optional venue per event and
+**Ticket types** per event, with the venue capacity enforced under concurrency.
 
 The backend lives in [`backend/`](backend). The frontend apps (organizer portal, storefront, check-in)
 will live in `web/` from feature 008. Shared files stay at the root: `docker-compose.yml`,
@@ -38,7 +40,7 @@ dotnet user-secrets set "Database:ConnectionString" \
   "Host=localhost;Port=5432;Database=acme_ticketing;Username=acme;Password=<from .env>;Timeout=5" \
   --project src/Acme.Ticketing.Api
 
-dotnet run --project src/Acme.Ticketing.Api   # Development: applies migrations, seeds demo organizers and sample events
+dotnet run --project src/Acme.Ticketing.Api   # Development: applies migrations, seeds demo organizers, venues, events and ticket types
 ```
 
 `Timeout=5` makes a lost database show up on `/health/ready` within seconds.
@@ -50,6 +52,8 @@ dotnet run --project src/Acme.Ticketing.Api   # Development: applies migrations,
 | <http://localhost:5080/swagger> | Swagger UI (Development, or `ApiDocs:Enabled=true`) |
 | <http://localhost:5080/swagger/v1/swagger.json> | OpenAPI document for v1 |
 | <http://localhost:5080/api/v1/events> | Events API |
+| <http://localhost:5080/api/v1/venues> | Venues API |
+| `http://localhost:5080/api/v1/events/{eventId}/ticket-types` | Ticket types of one event |
 
 [backend/src/Acme.Ticketing.Api/Acme.Ticketing.Api.http](backend/src/Acme.Ticketing.Api/Acme.Ticketing.Api.http) has a
 request for every endpoint and error case. Timestamps in query strings must be URL-encoded (`+` is `%2B`).
@@ -97,11 +101,16 @@ with no known role can do nothing). The table lives in code only in `RolePermiss
 |---|---|---|---|---|
 | `GET /api/v1/events`, `GET /api/v1/events/{id}` | `events:read` | ✓ | ✓ | ✓ |
 | `POST /api/v1/events`, `PUT` / `DELETE /api/v1/events/{id}` | `events:write` | ✓ | ✓ | |
+| `GET /api/v1/venues`, `GET /api/v1/venues/{id}` | `venues:read` | ✓ | ✓ | ✓ |
+| `POST /api/v1/venues`, `PUT` / `DELETE /api/v1/venues/{id}` | `venues:write` | ✓ | ✓ | |
+| `GET /api/v1/events/{eventId}/ticket-types`, `GET …/ticket-types/{id}` | `ticket-types:read` | ✓ | ✓ | ✓ |
+| `POST …/ticket-types`, `PUT` / `DELETE …/ticket-types/{id}` | `ticket-types:write` | ✓ | ✓ | |
 | `GET /api/v1/audit-records` | `audit:read` | ✓ | | |
 
 Refusals come in this order: no or invalid token → `401`; over the rate limit → `429`; missing
 permission, or the organizer is unknown or suspended → `403` (before validation, so no `400`);
-another organizer's item → `404`.
+another organizer's item → `404`. Setting an event's `venueId` needs only `events:write`; a venue of
+another organizer is reported like an unknown one (`400 errors.venueId` "Venue not found.").
 
 ## Build, test and checks
 
@@ -235,8 +244,8 @@ backend/
   Acme.Ticketing.slnx, global.json, Directory.Build.props, Directory.Packages.props, .config/, Dockerfile
   src/
     Acme.Ticketing.Domain/          entities and their rules; no framework or database references
-    Acme.Ticketing.Application/     use cases (EventService), commands, responses, abstractions
-    Acme.Ticketing.Infrastructure/  EF Core + PostgreSQL, migrations, tenancy, interceptors, seeding
+    Acme.Ticketing.Application/     use cases (EventService, VenueService, TicketTypeService), commands, responses, abstractions
+    Acme.Ticketing.Infrastructure/  EF Core + PostgreSQL, migrations, row locks, tenancy, interceptors, time zones, seeding
     Acme.Ticketing.Api/             controllers, request DTOs + validators, middleware, observability
   tests/
     Acme.Ticketing.UnitTests/         domain rules and services (NSubstitute, FakeTimeProvider)
@@ -259,6 +268,9 @@ Api ──► Application ──► Domain
 - Domain references nothing else. Application references only Domain.
 - Infrastructure implements Application's interfaces (repositories, unit of work, tenant, current user).
 - Api references Infrastructure **only** from `Program.cs`, to call `AddInfrastructure`.
+- Venue time zones are checked against the IANA database embedded in the NodaTime package, used only by
+  Infrastructure (`ITimeZoneCatalog`), because the chiseled container image has no OS time zone data.
+  Updating NodaTime updates the time zone data ([ADR 0016](docs/adr/0016-reference-data-and-money.md)).
 - Each layer has one composition root (`AddApplication`, `AddInfrastructure`, `AddApi`/`UseApi`), and
   `Program.cs` only calls those. The architecture tests enforce all of this.
 

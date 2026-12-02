@@ -151,15 +151,19 @@ public static class TestData
         DateTimeOffset? startsAt = null,
         DateTimeOffset? createdAt = null,
         bool isDeleted = false,
-        Guid? id = null)
+        Guid? id = null,
+        Guid? venueId = null,
+        DateTimeOffset? endsAt = null)
     {
         var eventId = id ?? Guid.CreateVersion7();
         var start = (startsAt ?? DateTimeOffset.UtcNow.AddDays(20)).ToUniversalTime();
+        var end = (endsAt ?? start.AddHours(2)).ToUniversalTime();
         var created = (createdAt ?? DateTimeOffset.UtcNow).ToUniversalTime();
 
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
-        await using var command = new NpgsqlCommand(
+        // venue_id only when a venue is given, so this also works on a database migrated to a pre-003 migration.
+        const string WithoutVenue =
             """
             INSERT INTO events (id, tenant_id, title, description, starts_at, ends_at, version,
                                 created_at, created_by, updated_at, updated_by, is_deleted, deleted_at, deleted_by)
@@ -167,13 +171,26 @@ public static class TestData
                     @created, 'seed', @created, 'seed', @deleted,
                     CASE WHEN @deleted THEN @created ELSE NULL END,
                     CASE WHEN @deleted THEN 'seed' ELSE NULL END)
-            """,
-            connection);
+            """;
+        const string WithVenue =
+            """
+            INSERT INTO events (id, tenant_id, title, description, starts_at, ends_at, venue_id, version,
+                                created_at, created_by, updated_at, updated_by, is_deleted, deleted_at, deleted_by)
+            VALUES (@id, @tenant, @title, NULL, @starts, @ends, @venue, 1,
+                    @created, 'seed', @created, 'seed', @deleted,
+                    CASE WHEN @deleted THEN @created ELSE NULL END,
+                    CASE WHEN @deleted THEN 'seed' ELSE NULL END)
+            """;
+        await using var command = new NpgsqlCommand(venueId is null ? WithoutVenue : WithVenue, connection);
         command.Parameters.AddWithValue("id", eventId);
         command.Parameters.AddWithValue("tenant", tenantId ?? ApiFactory.DefaultTenantId);
         command.Parameters.AddWithValue("title", title);
         command.Parameters.AddWithValue("starts", start);
-        command.Parameters.AddWithValue("ends", start.AddHours(2));
+        command.Parameters.AddWithValue("ends", end);
+        if (venueId is { } venue)
+        {
+            command.Parameters.AddWithValue("venue", venue);
+        }
         command.Parameters.AddWithValue("created", created);
         command.Parameters.AddWithValue("deleted", isDeleted);
         await command.ExecuteNonQueryAsync();
@@ -214,6 +231,156 @@ public static class TestData
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
         await using var command = new NpgsqlCommand("SELECT count(*) FROM events", connection);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    /// <summary>Inserts a venue directly (feature 003), so tests can arrange state without the venue endpoints.</summary>
+    public static async Task<Guid> InsertVenueAsync(
+        string connectionString,
+        Guid? tenantId = null,
+        string name = "Inserted venue",
+        int capacity = 500,
+        string city = "Berlin",
+        string country = "DE",
+        string timeZone = "Europe/Berlin",
+        DateTimeOffset? createdAt = null,
+        Guid? id = null)
+    {
+        var venueId = id ?? Guid.CreateVersion7();
+        var created = (createdAt ?? DateTimeOffset.UtcNow).ToUniversalTime();
+
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO venues (id, tenant_id, name, address_line1, address_line2, city, region, postal_code, country,
+                                time_zone, capacity, version, created_at, created_by, updated_at, updated_by)
+            VALUES (@id, @tenant, @name, 'Main St 1', NULL, @city, NULL, NULL, @country,
+                    @timeZone, @capacity, 1, @created, 'seed', @created, 'seed')
+            """,
+            connection);
+        command.Parameters.AddWithValue("id", venueId);
+        command.Parameters.AddWithValue("tenant", tenantId ?? ApiFactory.DefaultTenantId);
+        command.Parameters.AddWithValue("name", name);
+        command.Parameters.AddWithValue("city", city);
+        command.Parameters.AddWithValue("country", country);
+        command.Parameters.AddWithValue("timeZone", timeZone);
+        command.Parameters.AddWithValue("capacity", capacity);
+        command.Parameters.AddWithValue("created", created);
+        await command.ExecuteNonQueryAsync();
+        return venueId;
+    }
+
+    /// <summary>
+    /// Inserts a ticket type directly (feature 003). The price is stored as given, so pass it with the currency's
+    /// scale (for example <c>25.00m</c> for EUR), as the domain would.
+    /// </summary>
+    public static async Task<Guid> InsertTicketTypeAsync(
+        string connectionString,
+        Guid eventId,
+        Guid? tenantId = null,
+        string name = "General admission",
+        decimal price = 25.00m,
+        string currency = "EUR",
+        int quantity = 100,
+        DateTimeOffset? salesStartsAt = null,
+        DateTimeOffset? salesEndsAt = null,
+        DateTimeOffset? createdAt = null,
+        Guid? id = null)
+    {
+        var ticketTypeId = id ?? Guid.CreateVersion7();
+        var created = (createdAt ?? DateTimeOffset.UtcNow).ToUniversalTime();
+
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            """
+            INSERT INTO ticket_types (id, tenant_id, event_id, name, description, price, currency, quantity,
+                                      sales_starts_at, sales_ends_at, version, created_at, created_by, updated_at, updated_by)
+            VALUES (@id, @tenant, @event, @name, NULL, @price, @currency, @quantity,
+                    @salesStarts, @salesEnds, 1, @created, 'seed', @created, 'seed')
+            """,
+            connection);
+        command.Parameters.AddWithValue("id", ticketTypeId);
+        command.Parameters.AddWithValue("tenant", tenantId ?? ApiFactory.DefaultTenantId);
+        command.Parameters.AddWithValue("event", eventId);
+        command.Parameters.AddWithValue("name", name);
+        command.Parameters.AddWithValue("price", price);
+        command.Parameters.AddWithValue("currency", currency);
+        command.Parameters.AddWithValue("quantity", quantity);
+        command.Parameters.AddWithValue("salesStarts", (object?)salesStartsAt?.ToUniversalTime() ?? DBNull.Value);
+        command.Parameters.AddWithValue("salesEnds", (object?)salesEndsAt?.ToUniversalTime() ?? DBNull.Value);
+        command.Parameters.AddWithValue("created", created);
+        await command.ExecuteNonQueryAsync();
+        return ticketTypeId;
+    }
+
+    /// <summary>Sets (or with <see langword="null"/> clears) an event's venue directly, without a version change.</summary>
+    public static async Task SetEventVenueAsync(string connectionString, Guid eventId, Guid? venueId)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("UPDATE events SET venue_id = @venue WHERE id = @id", connection);
+        command.Parameters.AddWithValue("id", eventId);
+        command.Parameters.AddWithValue("venue", (object?)venueId ?? DBNull.Value);
+        await command.ExecuteNonQueryAsync();
+    }
+
+    /// <summary>The tickets an event offers: the sum of its ticket types' quantities, 0 when it has none.</summary>
+    public static async Task<long> ReadTicketsOfferedAsync(string connectionString, Guid eventId)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(
+            "SELECT COALESCE(sum(quantity), 0)::bigint FROM ticket_types WHERE event_id = @id",
+            connection);
+        command.Parameters.AddWithValue("id", eventId);
+        return (long)(await command.ExecuteScalarAsync())!;
+    }
+
+    /// <summary>An event's venue ID, read past every filter; <see langword="null"/> when it has none.</summary>
+    public static async Task<Guid?> ReadEventVenueIdAsync(string connectionString, Guid eventId)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT venue_id FROM events WHERE id = @id", connection);
+        command.Parameters.AddWithValue("id", eventId);
+        var value = await command.ExecuteScalarAsync();
+        return value is Guid id ? id : null;
+    }
+
+    /// <summary>A venue's capacity and version, or null when the row doesn't exist.</summary>
+    public static async Task<(int Capacity, long Version, string Name)?> ReadVenueAsync(string connectionString, Guid id)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT capacity, version, name FROM venues WHERE id = @id", connection);
+        command.Parameters.AddWithValue("id", id);
+        await using var reader = await command.ExecuteReaderAsync();
+        return await reader.ReadAsync() ? (reader.GetInt32(0), reader.GetInt64(1), reader.GetString(2)) : null;
+    }
+
+    /// <summary>A ticket type's quantity, price text and version, or null when the row doesn't exist.</summary>
+    public static async Task<(int Quantity, string Price, long Version)?> ReadTicketTypeAsync(string connectionString, Guid id)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT quantity, price::text, version FROM ticket_types WHERE id = @id", connection);
+        command.Parameters.AddWithValue("id", id);
+        await using var reader = await command.ExecuteReaderAsync();
+        return await reader.ReadAsync() ? (reader.GetInt32(0), reader.GetString(1), reader.GetInt64(2)) : null;
+    }
+
+    public static async Task<long> CountRowsAsync(string connectionString, string table)
+    {
+        if (table is not ("venues" or "ticket_types" or "events" or "audit_records"))
+        {
+            throw new ArgumentOutOfRangeException(nameof(table), table, "Only known tables can be counted.");
+        }
+
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand($"SELECT count(*) FROM {table}", connection);
         return (long)(await command.ExecuteScalarAsync())!;
     }
 

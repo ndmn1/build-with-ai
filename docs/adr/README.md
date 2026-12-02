@@ -3,7 +3,8 @@
 Significant decisions for the Acme.Ticketing backend. Each ADR records the context, the decision, the
 alternatives and the consequences, and links the files that implement it. The decisions come from
 [research.md](../../specs/001-foundation-events-crud/research.md) of feature 001 (IDs `R1`–`R22`) and
-[research.md](../../specs/002-tenancy-auth-audit/research.md) of feature 002 (IDs `R23`–`R37`).
+[research.md](../../specs/002-tenancy-auth-audit/research.md) of feature 002 (IDs `R23`–`R37`) and
+[research.md](../../specs/003-venues-ticket-types/research.md) of feature 003 (IDs `R38`–`R51`).
 
 | Number | Title | Status |
 |---|---|---|
@@ -21,6 +22,8 @@ alternatives and the consequences, and links the files that implement it. The de
 | [0012](0012-tenant-from-claims-permission-policies-organizers.md) | Tenant from claims, permission policies and the organizer list | Accepted |
 | [0013](0013-audit-trail-interceptor-and-append-only-triggers.md) | Audit trail by SaveChanges interceptor, append-only by database triggers | Accepted |
 | [0014](0014-rate-limiting-and-cors.md) | Built-in rate limiting per user or address, and an allow-list CORS policy | Accepted |
+| [0015](0015-capacity-row-locks.md) | Row locks in a fixed order for the venue capacity rule | Accepted |
+| [0016](0016-reference-data-and-money.md) | Reference data in code, embedded time zones, and exact prices at the currency's scale | Accepted |
 
 To add an ADR, copy the structure of an existing one, use the next number, and add a row here. When a
 decision is replaced, set the old ADR's status to `Superseded by NNNN` instead of deleting it.

@@ -16,7 +16,7 @@ public class Repository<T>(TicketingDbContext dbContext) : IRepository<T>
 
     protected DbSet<T> Set => DbContext.Set<T>();
 
-    public Task<T?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
+    public virtual Task<T?> GetByIdAsync(Guid id, CancellationToken cancellationToken) =>
         Set.FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
 
     public async Task<PagedResult<T>> ListAsync(PageRequest page, CancellationToken cancellationToken)
@@ -35,7 +35,7 @@ public class Repository<T>(TicketingDbContext dbContext) : IRepository<T>
 
     public void Add(T entity) => Set.Add(entity);
 
-    public void Update(T entity) => Set.Update(entity);
+    public virtual void Update(T entity) => Set.Update(entity);
 
     public void Remove(T entity) => Set.Remove(entity);
 

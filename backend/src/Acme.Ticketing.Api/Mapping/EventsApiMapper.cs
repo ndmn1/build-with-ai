@@ -30,6 +30,7 @@ public static partial class EventsApiMapper
             request.StartsFrom,
             request.StartsTo,
             field,
-            descending);
+            descending,
+            request.VenueId);
     }
 }

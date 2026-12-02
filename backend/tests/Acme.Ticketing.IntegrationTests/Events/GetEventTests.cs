@@ -8,7 +8,7 @@ namespace Acme.Ticketing.IntegrationTests.Events;
 public sealed class GetEventTests(ApiFactory factory) : IntegrationTestBase(factory)
 {
     private static readonly string[] ExpectedFields =
-        ["id", "title", "description", "startsAt", "endsAt", "version", "createdAt", "createdBy", "updatedAt", "updatedBy"];
+        ["id", "title", "description", "startsAt", "endsAt", "venue", "version", "createdAt", "createdBy", "updatedAt", "updatedBy"];
 
     [Fact]
     public async Task Get_returns_every_response_field_and_nothing_else()

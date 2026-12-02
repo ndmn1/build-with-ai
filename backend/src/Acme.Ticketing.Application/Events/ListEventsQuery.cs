@@ -10,7 +10,7 @@ public enum EventSortField
 
 /// <summary>
 /// Input for <see cref="IEventService.ListAsync"/>: one page, optional filters (title contains, inclusive
-/// start range) and one sort field. Every order is tie-broken by ID ascending.
+/// start range, venue) and one sort field. Every order is tie-broken by ID ascending.
 /// </summary>
 public sealed record ListEventsQuery(
     int Page,
@@ -19,4 +19,5 @@ public sealed record ListEventsQuery(
     DateTimeOffset? StartsFrom,
     DateTimeOffset? StartsTo,
     EventSortField SortField,
-    bool SortDescending);
+    bool SortDescending,
+    Guid? VenueId = null);

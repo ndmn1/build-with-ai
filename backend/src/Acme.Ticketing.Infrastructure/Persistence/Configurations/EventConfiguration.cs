@@ -42,9 +42,29 @@ public sealed class EventConfiguration : IEntityTypeConfiguration<Event>
             .HasConstraintName("fk_events_organizers_tenant_id")
             .OnDelete(DeleteBehavior.Restrict);
 
+        // Optional venue (FR-208). Only soft-deleted events can still point at a venue being deleted, because the
+        // service refuses deleting a venue a current event uses; those lose their venue (research R44).
+        builder.HasOne(e => e.Venue)
+            .WithMany()
+            .HasForeignKey(e => e.VenueId)
+            .HasConstraintName("fk_events_venues_venue_id")
+            .OnDelete(DeleteBehavior.SetNull);
+
+        // The aggregate's ticket types (research R39). ClientCascade: EF Core deletes a ticket type removed from the
+        // collection, while the database (NO ACTION) still refuses deleting an event row that has ticket types.
+        builder.HasMany(e => e.TicketTypes)
+            .WithOne()
+            .HasForeignKey(t => t.EventId)
+            .HasConstraintName("fk_ticket_types_events_event_id")
+            .IsRequired()
+            .OnDelete(DeleteBehavior.ClientCascade);
+        builder.Navigation(e => e.TicketTypes).HasField("_ticketTypes").UsePropertyAccessMode(PropertyAccessMode.Field);
+        builder.Ignore(e => e.TicketsOffered);
+
         // Default list order / start-range filter, and sort by created time; ID is the tie-break.
         // No unique index on title: an organizer may repeat titles (clarification Q4).
         builder.HasIndex(e => new { e.TenantId, e.StartsAt, e.Id }).HasDatabaseName("ix_events_tenant_id_starts_at_id");
         builder.HasIndex(e => new { e.TenantId, e.CreatedAt, e.Id }).HasDatabaseName("ix_events_tenant_id_created_at_id");
+        builder.HasIndex(e => new { e.TenantId, e.VenueId }).HasDatabaseName("ix_events_tenant_id_venue_id");
     }
 }

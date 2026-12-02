@@ -2,6 +2,7 @@ using Acme.Ticketing.Application.Common;
 using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Domain.Common;
 using Acme.Ticketing.Domain.Events;
+using Acme.Ticketing.Domain.Venues;
 using NSubstitute;
 
 namespace Acme.Ticketing.UnitTests.Application.Events;
@@ -35,6 +36,69 @@ public sealed class EventServiceCreateGetTests : EventServiceTestBase
         exception.Field.ShouldBe("startsAt");
         Repository.DidNotReceiveWithAnyArgs().Add(default!);
         await UnitOfWork.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
+
+    [Fact]
+    public async Task Create_without_a_venue_opens_no_transaction_and_takes_no_lock()
+    {
+        var start = Now.AddDays(10);
+
+        var response = await Service.CreateAsync(new CreateEventCommand("Title", null, start, start.AddHours(2)), Token);
+
+        response.Venue.ShouldBeNull();
+        await UnitOfWork.DidNotReceiveWithAnyArgs().ExecuteInTransactionAsync<EventResponse>(default!, default);
+        await Venues.DidNotReceiveWithAnyArgs().LockAsync(default, default, default);
+    }
+
+    [Fact]
+    public async Task Create_with_a_venue_locks_it_shared_in_a_transaction_before_loading_it()
+    {
+        var venue = NewVenue();
+        ArrangeVenue(venue);
+        var start = Now.AddDays(10);
+
+        var response = await Service.CreateAsync(new CreateEventCommand("Title", null, start, start.AddHours(2), venue.Id), Token);
+
+        Received.InOrder(() =>
+        {
+            UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<EventResponse>>>(), Token);
+            Venues.LockAsync(venue.Id, false, Token);
+            Venues.GetByIdAsync(venue.Id, Token);
+            Repository.Add(Arg.Is<Event>(e => e.VenueId == venue.Id));
+            UnitOfWork.SaveChangesAsync(Token);
+        });
+        response.Venue.ShouldBe(new EventVenueResponse(venue.Id, "Riverside Hall"));
+    }
+
+    [Fact]
+    public async Task Create_with_an_unknown_or_foreign_venue_throws_venue_not_found_and_does_not_save()
+    {
+        var venueId = Guid.CreateVersion7();
+        Venues.LockAsync(venueId, false, Token).Returns(false);
+        var start = Now.AddDays(10);
+
+        var exception = await Should.ThrowAsync<DomainValidationException>(
+            () => Service.CreateAsync(new CreateEventCommand("Title", null, start, start.AddHours(2), venueId), Token));
+
+        exception.Field.ShouldBe("venueId");
+        exception.Message.ShouldBe("Venue not found.");
+        await Venues.DidNotReceiveWithAnyArgs().GetByIdAsync(default, default);
+        Repository.DidNotReceiveWithAnyArgs().Add(default!);
+        await UnitOfWork.DidNotReceiveWithAnyArgs().SaveChangesAsync(default);
+    }
+
+    [Fact]
+    public async Task Create_with_a_venue_that_vanished_after_locking_throws_venue_not_found()
+    {
+        var venueId = Guid.CreateVersion7();
+        Venues.LockAsync(venueId, false, Token).Returns(true);
+        Venues.GetByIdAsync(venueId, Token).Returns((Venue?)null);
+        var start = Now.AddDays(10);
+
+        var exception = await Should.ThrowAsync<DomainValidationException>(
+            () => Service.CreateAsync(new CreateEventCommand("Title", null, start, start.AddHours(2), venueId), Token));
+
+        exception.Field.ShouldBe("venueId");
     }
 
     [Fact]

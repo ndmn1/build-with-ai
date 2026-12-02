@@ -13,7 +13,7 @@ public sealed class EventCreateTests
     [Fact]
     public void Create_sets_the_fields()
     {
-        var created = Event.Create("Spring Jazz Night", "An evening of live jazz.", Start, End, Now);
+        var created = Event.Create("Spring Jazz Night", "An evening of live jazz.", Start, End, null, Now);
 
         created.Title.ShouldBe("Spring Jazz Night");
         created.Description.ShouldBe("An evening of live jazz.");
@@ -28,7 +28,7 @@ public sealed class EventCreateTests
     [Fact]
     public void Title_is_trimmed()
     {
-        Event.Create("  Spring Jazz Night  ", null, Start, End, Now).Title.ShouldBe("Spring Jazz Night");
+        Event.Create("  Spring Jazz Night  ", null, Start, End, null, Now).Title.ShouldBe("Spring Jazz Night");
     }
 
     [Theory]
@@ -37,7 +37,7 @@ public sealed class EventCreateTests
     [InlineData("   ")]
     public void Title_is_required(string? title)
     {
-        ShouldFail(() => Event.Create(title!, null, Start, End, Now), "title");
+        ShouldFail(() => Event.Create(title!, null, Start, End, null, Now), "title");
     }
 
     [Fact]
@@ -45,13 +45,13 @@ public sealed class EventCreateTests
     {
         var title = new string('a', 200);
 
-        Event.Create($"  {title}  ", null, Start, End, Now).Title.ShouldBe(title);
+        Event.Create($"  {title}  ", null, Start, End, null, Now).Title.ShouldBe(title);
     }
 
     [Fact]
     public void Title_of_201_characters_is_rejected()
     {
-        ShouldFail(() => Event.Create(new string('a', 201), null, Start, End, Now), "title");
+        ShouldFail(() => Event.Create(new string('a', 201), null, Start, End, null, Now), "title");
     }
 
     [Fact]
@@ -59,13 +59,13 @@ public sealed class EventCreateTests
     {
         var description = new string('d', 4000);
 
-        Event.Create("Title", description, Start, End, Now).Description.ShouldBe(description);
+        Event.Create("Title", description, Start, End, null, Now).Description.ShouldBe(description);
     }
 
     [Fact]
     public void Description_of_4001_characters_is_rejected()
     {
-        ShouldFail(() => Event.Create("Title", new string('d', 4001), Start, End, Now), "description");
+        ShouldFail(() => Event.Create("Title", new string('d', 4001), Start, End, null, Now), "description");
     }
 
     [Theory]
@@ -74,7 +74,7 @@ public sealed class EventCreateTests
     [InlineData("  ")]
     public void Empty_description_is_stored_as_null(string? description)
     {
-        Event.Create("Title", description, Start, End, Now).Description.ShouldBeNull();
+        Event.Create("Title", description, Start, End, null, Now).Description.ShouldBeNull();
     }
 
     [Fact]
@@ -82,7 +82,7 @@ public sealed class EventCreateTests
     {
         var start = new DateTimeOffset(2027, 3, 1, 19, 0, 0, TimeSpan.FromHours(7));
 
-        var created = Event.Create("Title", null, start, start.AddHours(3), Now);
+        var created = Event.Create("Title", null, start, start.AddHours(3), null, Now);
 
         created.StartsAt.Offset.ShouldBe(TimeSpan.Zero);
         created.StartsAt.ShouldBe(new DateTimeOffset(2027, 3, 1, 12, 0, 0, TimeSpan.Zero));
@@ -93,7 +93,7 @@ public sealed class EventCreateTests
     [Fact]
     public void Times_are_truncated_to_whole_microseconds()
     {
-        var created = Event.Create("Title", null, Start.AddTicks(7), End.AddTicks(19), Now);
+        var created = Event.Create("Title", null, Start.AddTicks(7), End.AddTicks(19), null, Now);
 
         created.StartsAt.ShouldBe(Start);
         created.EndsAt.ShouldBe(End.AddTicks(10));
@@ -102,25 +102,25 @@ public sealed class EventCreateTests
     [Fact]
     public void End_equal_to_start_is_rejected()
     {
-        ShouldFail(() => Event.Create("Title", null, Start, Start, Now), "endsAt");
+        ShouldFail(() => Event.Create("Title", null, Start, Start, null, Now), "endsAt");
     }
 
     [Fact]
     public void End_before_start_is_rejected()
     {
-        ShouldFail(() => Event.Create("Title", null, Start, Start.AddMinutes(-1), Now), "endsAt");
+        ShouldFail(() => Event.Create("Title", null, Start, Start.AddMinutes(-1), null, Now), "endsAt");
     }
 
     [Fact]
     public void Start_in_the_past_is_rejected()
     {
-        ShouldFail(() => Event.Create("Title", null, Now.AddSeconds(-1), End, Now), "startsAt");
+        ShouldFail(() => Event.Create("Title", null, Now.AddSeconds(-1), End, null, Now), "startsAt");
     }
 
     [Fact]
     public void Start_equal_to_now_is_accepted()
     {
-        Event.Create("Title", null, Now, Now.AddHours(1), Now).StartsAt.ShouldBe(Now);
+        Event.Create("Title", null, Now, Now.AddHours(1), null, Now).StartsAt.ShouldBe(Now);
     }
 
     private static void ShouldFail(Action create, string field)

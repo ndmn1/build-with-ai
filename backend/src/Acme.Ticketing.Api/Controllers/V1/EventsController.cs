@@ -32,7 +32,7 @@ public sealed class EventsController(IEventService events) : ControllerBase
     /// <summary>Lists events: paged, filtered and sorted. Paging is returned in <c>meta</c>.</summary>
     [HttpGet]
     [Authorize(Policy = Permissions.EventsRead)]
-    [AllowedQueryParameters("page", "pageSize", "title", "startsFrom", "startsTo", "sort")]
+    [AllowedQueryParameters("page", "pageSize", "title", "startsFrom", "startsTo", "venueId", "sort")]
     [ProducesResponseType<Envelope<IReadOnlyList<EventResponse>>>(StatusCodes.Status200OK)]
     public async Task<IActionResult> List([FromQuery] ListEventsRequest request, CancellationToken cancellationToken) =>
         Ok(await events.ListAsync(request.ToQuery(), cancellationToken));

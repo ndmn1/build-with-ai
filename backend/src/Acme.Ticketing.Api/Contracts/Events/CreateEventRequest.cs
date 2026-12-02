@@ -5,9 +5,10 @@ namespace Acme.Ticketing.Api.Contracts.Events;
 
 /// <summary>
 /// Body of <c>POST /api/v1/events</c> (contracts/events-api.md Create). Members are nullable so a missing
-/// value is reported by the validator as a field error. Any other property in the body is ignored.
+/// value is reported by the validator as a field error. Any other property in the body is ignored. <c>venueId</c> is
+/// optional: one of the caller's organizer's venues, or none (contracts/events-api-changes.md).
 /// </summary>
-public sealed record CreateEventRequest(string? Title, string? Description, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt);
+public sealed record CreateEventRequest(string? Title, string? Description, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, Guid? VenueId = null);
 
 public sealed class CreateEventRequestValidator : AbstractValidator<CreateEventRequest>
 {

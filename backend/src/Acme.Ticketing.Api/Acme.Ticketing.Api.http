@@ -1,8 +1,10 @@
-# Requests for every row of specs/001-foundation-events-crud/quickstart.md §4 and §5.
+# Requests for every row of specs/001-foundation-events-crud/quickstart.md §4 and §5, and specs/003-venues-ticket-types/quickstart.md.
 # Run them in order in VS Code (REST Client) or Visual Studio. Set @eventId from the Create response.
 # Set @token to a token from `dotnet user-jwts create` (README.md "Local credentials"); the health checks need none.
 @host = http://localhost:5080
 @eventId = 0193f1d2-5eed-7000-8000-000000000001
+@venueId = 0193f3b0-2a1b-7c3d-8e4f-5a6b7c8d9e01
+@ticketTypeId = 0193f1d2-7e7e-7000-8000-000000000101
 @token = paste-a-token-from-dotnet-user-jwts
 
 ### Health: liveness
@@ -136,3 +138,161 @@ Authorization: Bearer {{token}}
 Content-Type: application/json
 
 < ./large-body.json
+
+### 003 §3 Venues: create (any-case country and time zone) → 201, country "DE", timeZone "Europe/Berlin"
+POST {{host}}/api/v1/venues
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Quickstart Hall",
+  "addressLine1": "Main St 1",
+  "city": "Berlin",
+  "country": "de",
+  "timeZone": "europe/berlin",
+  "capacity": 500
+}
+
+### 003 §3 Venues: same name in another case → 409 "A venue with this name already exists."
+POST {{host}}/api/v1/venues
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": " quickstart hall ",
+  "addressLine1": "Main St 1",
+  "city": "Berlin",
+  "country": "DE",
+  "timeZone": "Europe/Berlin",
+  "capacity": 500
+}
+
+### 003 §3 Venues: invalid fields → 400 with errors.name, errors.country, errors.timeZone, errors.capacity
+POST {{host}}/api/v1/venues
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "",
+  "addressLine1": "Main St 1",
+  "city": "Berlin",
+  "country": "XX",
+  "timeZone": "Mars/Base",
+  "capacity": 0
+}
+
+### 003 §3 Venues: get → 200
+GET {{host}}/api/v1/venues/{{venueId}}
+Authorization: Bearer {{token}}
+
+### 003 §3 Venues: list, filtered and newest first → 200
+GET {{host}}/api/v1/venues?country=de&sort=-createdAt
+Authorization: Bearer {{token}}
+
+### 003 §3 Venues: unknown sort field → 400 naming sort
+GET {{host}}/api/v1/venues?sort=capacity
+Authorization: Bearer {{token}}
+
+### 003 §3 Venues: update with the version you last read → 200, new version; a stale version → 409; capacity below an event's tickets offered → 400 errors.capacity
+PUT {{host}}/api/v1/venues/{{venueId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Riverside Hall",
+  "addressLine1": "Uferstraße 12",
+  "city": "Berlin",
+  "postalCode": "10115",
+  "country": "DE",
+  "timeZone": "Europe/Berlin",
+  "capacity": 800,
+  "version": 1
+}
+
+### 003 §3 Venues: delete a venue a current event uses → 409 "The venue is used by N current event(s) and can't be deleted."
+DELETE {{host}}/api/v1/venues/{{venueId}}
+Authorization: Bearer {{token}}
+
+### 003 §2 Events: create at a venue → 201 with "venue": { "id", "name" }
+POST {{host}}/api/v1/events
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "title": "Quickstart Gig",
+  "startsAt": "2030-06-01T18:00:00Z",
+  "endsAt": "2030-06-01T22:00:00Z",
+  "venueId": "{{venueId}}"
+}
+
+### 003 §4 Events: update without venueId removes the venue (full replace); an unknown venue → 400 errors.venueId "Venue not found."
+PUT {{host}}/api/v1/events/{{eventId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "title": "Spring Jazz Night",
+  "startsAt": "2030-03-01T19:00:00Z",
+  "endsAt": "2030-03-01T22:00:00Z",
+  "venueId": "00000000-0000-7000-8000-000000000000",
+  "version": 1
+}
+
+### 003 §4 Events: only events at one venue
+GET {{host}}/api/v1/events?venueId={{venueId}}
+Authorization: Bearer {{token}}
+
+### 003 §2 Ticket types: create → 201, price 25.00, currency "EUR"; the event's version does not change
+POST {{host}}/api/v1/events/{{eventId}}/ticket-types
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Early bird",
+  "description": "Limited contingent.",
+  "price": 25,
+  "currency": "eur",
+  "quantity": 10,
+  "salesEndsAt": "2030-03-01T12:00:00+01:00"
+}
+
+### 003 §4 Ticket types: too many decimals → 400 errors.price; another currency → 400 errors.currency; over capacity → 400 errors.quantity
+POST {{host}}/api/v1/events/{{eventId}}/ticket-types
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "Too precise",
+  "price": 10.005,
+  "currency": "EUR",
+  "quantity": 10
+}
+
+### 003 §2 Ticket types: list, cheapest first, with meta.ticketsOffered
+GET {{host}}/api/v1/events/{{eventId}}/ticket-types?sort=price
+Authorization: Bearer {{token}}
+
+### 003 §4 Ticket types: get → 200
+GET {{host}}/api/v1/events/{{eventId}}/ticket-types/{{ticketTypeId}}
+Authorization: Bearer {{token}}
+
+### 003 §6 Ticket types: update the price with the version you last read → 200; audit shows price "25.00" → "30.00"
+PUT {{host}}/api/v1/events/{{eventId}}/ticket-types/{{ticketTypeId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "name": "General admission",
+  "price": 30,
+  "currency": "EUR",
+  "quantity": 100,
+  "version": 1
+}
+
+### 003 §4 Ticket types: delete → 204; meta.ticketsOffered drops by its quantity; again → 404
+DELETE {{host}}/api/v1/events/{{eventId}}/ticket-types/{{ticketTypeId}}
+Authorization: Bearer {{token}}
+
+### 003 §6 Audit: the ticket type's history, newest first (organizer-admin only)
+GET {{host}}/api/v1/audit-records?itemType=ticket-type&itemId={{ticketTypeId}}
+Authorization: Bearer {{token}}
