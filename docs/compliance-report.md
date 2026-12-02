@@ -4,10 +4,11 @@ Status of every backend checklist item in [backend-scaffold-checklist.md](../bac
 whose `Applies?` is **Yes** (54 items), as required by `OPS-04`. Each feature updates this report as
 items pass their "How to verify" step.
 
-- **Last updated**: 2026-12-01, feature [002-tenancy-auth-audit](../specs/002-tenancy-auth-audit/spec.md)
-- **Evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4. Feature 001 also has the
-  GitHub Actions `ci` workflow run on `main` at `89dd9ed` (`build-test`, `security` and `image` all
-  successful). Feature 002 has not been pushed yet, so its CI run is still to be recorded.
+- **Last updated**: 2026-12-02, feature [002-tenancy-auth-audit](../specs/002-tenancy-auth-audit/spec.md)
+- **Evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4, and the GitHub Actions `ci`
+  workflow run 46494457777 on `main` at `3252496`, the feature 002 implementation (`build-test`,
+  `security` and `image` all successful). The convergence follow-up `c03fca6` (T088, T089: one test
+  class and this report) was verified locally.
 
 Status values: **Pass** (verified), **Partial** (the part delivered so far is verified; the rest is
 scheduled), **Pending** (scheduled in a later feature).
@@ -78,7 +79,7 @@ settings.
 | `docker build` | Pass, 198 MB; `docker inspect` user = `app` (non-root) |
 | Container smoke run (`ASPNETCORE_ENVIRONMENT=Staging`) | `/health/live` 200; 404 ProblemDetails with `traceId`, `correlationId`, `nosniff`, `no-store`; JSON log lines with all required fields |
 | gitleaks v8.30.1 over full history | 17 commits scanned locally, no leaks |
-| GitHub Actions `ci` on `main` (`89dd9ed`, run 46287171669) | `build-test` success (format, 0-warning build, tests, coverage gate, pending-model check, bundle), `security` success, `image` success |
+| GitHub Actions `ci` on `main` (`3252496`, run 46494457777; 001 earlier: `89dd9ed`, run 46287171669) | `build-test` success (format, 0-warning build, tests, coverage gate, pending-model check, bundle), `security` success, `image` success |
 
 ### Negative checks (SC-010, T111)
 
@@ -199,7 +200,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
 | TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 137 tests |
-| TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 93.5 % locally (002); 001 CI coverage gate passed; negative check |
+| TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 93.5 % locally (002); 002 CI coverage gate passed (`3252496`, run 46494457777); negative check |
 | TST-03 Integration tests | Pass | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn with triggers off for the reset session only, `ApiFactory` trusting `TestTokens`) | 348 tests, including `AuthenticationTests` (25), `TenantIsolationTests` (12), `RolePermissionTests` (28), the audit tests (40), `RateLimitingTests` (7), `CorsTests` (6), `StartupValidationTests` (53) |
 | TST-04 Authorization tests | Pass | `tests/Acme.Ticketing.IntegrationTests/Security/AuthorizationMatrixTests.cs` | 19 tests: every endpoint is public on purpose or bound to exactly one permission policy and listed; every protected operation → 401 without a token, 403 without the permission, 404 for another organizer's item |
 | TST-05 Architecture tests | Pass | `tests/Acme.Ticketing.ArchitectureTests` (ArchUnitNET, `Program.cs` rule) | 7 tests; negative check |

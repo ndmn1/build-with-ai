@@ -345,3 +345,9 @@ Task: "CurrentUserTests in tests/Acme.Ticketing.UnitTests/Application/Identity/C
 
 - [X] T088 Add to `tests/Acme.Ticketing.IntegrationTests/Observability/LoggingTests.cs`: a 403 (a `door-staff` POST to `/api/v1/events`) and a 429 (own `ApiFactory` with a permit limit of 1) are each logged exactly once at Warning with their correlation ID, and the output contains no token text or claim values; today only the 401 case is asserted per spec edge case "fails authentication or authorization … logged once without the credential's content" and FR-125 (partial)
 - [X] T089 Correct the `DEL-01` row of `docs/compliance-report.md`: replace "quickstart walkthrough not yet run by hand (see above)" with a reference to the "Quickstart walkthrough (T087)" results recorded in the same report per `OPS-04` / T087 (partial)
+
+---
+
+## Phase 11: Convergence
+
+- [X] T090 Record the GitHub Actions result for feature 002 in `docs/compliance-report.md`. The header note (line 10) still says "Feature 002 has not been pushed yet, so its CI run is still to be recorded", and the "Verification results" CI row is still the 001 run on `89dd9ed`, but `3252496` (the feature 002 implementation) is now on `origin/main`. Review the `ci` run for the latest pushed `main` commit (`build-test`, `security`, `image`): if they passed, replace the note and the CI row with that commit and run ID, and change the `TST-02` evidence from "93.5 % locally (002); 001 CI coverage gate passed" to the 002 CI gate result, and confirm that `CB-06`, `CB-07`, `SEC-08`, `TST-02` and `DEL-02` stay **Pass**; if any job failed, record the failure and fix it. Push `c03fca6` first if the latest run should cover T088/T089, per OPS-04, constitution VII (`docs/compliance-report.md` kept current), plan.md "Checklist items delivered" (partial)
