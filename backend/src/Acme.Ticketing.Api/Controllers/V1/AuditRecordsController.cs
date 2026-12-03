@@ -18,7 +18,10 @@ namespace Acme.Ticketing.Api.Controllers.V1;
 [Route("api/v{version:apiVersion}/audit-records")]
 public sealed class AuditRecordsController(IAuditRecordService auditRecords) : ControllerBase
 {
-    /// <summary>Lists audit records, newest first: paged and filtered. Paging is returned in <c>meta</c>.</summary>
+    /// <summary>
+    /// Lists audit records, newest first: paged and filtered. Paging is returned in <c>meta</c>. Item types are
+    /// <c>event</c>, <c>venue</c> and <c>ticket-type</c>; actions are <c>{itemType}.created</c>, <c>.updated</c> and <c>.deleted</c>.
+    /// </summary>
     [HttpGet]
     [Authorize(Policy = Permissions.AuditRead)]
     [AllowedQueryParameters("page", "pageSize", "itemType", "itemId", "actorId", "action", "occurredFrom", "occurredTo")]

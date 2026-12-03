@@ -2,6 +2,8 @@ using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Audit;
 using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Application.Identity;
+using Acme.Ticketing.Application.TicketTypes;
+using Acme.Ticketing.Application.Venues;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -20,6 +22,8 @@ public static class DependencyInjection
         services.AddScoped<TenantContext>();
         services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
         services.AddScoped<IEventService, EventService>();
+        services.AddScoped<IVenueService, VenueService>();
+        services.AddScoped<ITicketTypeService, TicketTypeService>();
         services.AddScoped<IAuditRecordService, AuditRecordService>();
         return services;
     }

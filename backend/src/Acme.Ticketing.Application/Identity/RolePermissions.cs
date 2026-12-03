@@ -3,15 +3,24 @@ using System.Collections.Frozen;
 namespace Acme.Ticketing.Application.Identity;
 
 /// <summary>
-/// The FR-110 role → permission table: the only place it exists (data-model.md "Identity model", research R27).
+/// The FR-110 / FR-220 role → permission table: the only place it exists (data-model.md "Identity model", research
+/// R27, R38).
 /// </summary>
 public static class RolePermissions
 {
     private static readonly FrozenDictionary<string, string[]> Table = new Dictionary<string, string[]>(StringComparer.Ordinal)
     {
-        [Roles.OrganizerAdmin] = [Permissions.EventsRead, Permissions.EventsWrite, Permissions.AuditRead],
-        [Roles.EventManager] = [Permissions.EventsRead, Permissions.EventsWrite],
-        [Roles.DoorStaff] = [Permissions.EventsRead],
+        [Roles.OrganizerAdmin] =
+        [
+            Permissions.EventsRead, Permissions.EventsWrite, Permissions.AuditRead,
+            Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
+        ],
+        [Roles.EventManager] =
+        [
+            Permissions.EventsRead, Permissions.EventsWrite,
+            Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
+        ],
+        [Roles.DoorStaff] = [Permissions.EventsRead, Permissions.VenuesRead, Permissions.TicketTypesRead],
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>

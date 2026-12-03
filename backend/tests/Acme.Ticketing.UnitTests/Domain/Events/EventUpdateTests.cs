@@ -18,7 +18,7 @@ public sealed class EventUpdateTests
         var updated = NewEvent();
         var start = Now.AddDays(3);
 
-        updated.Update("  New title ", "New description", start, start.AddHours(2), Now);
+        updated.Update("  New title ", "New description", start, start.AddHours(2), null, Now);
 
         updated.Title.ShouldBe("New title");
         updated.Description.ShouldBe("New description");
@@ -31,7 +31,7 @@ public sealed class EventUpdateTests
     {
         var updated = NewEvent();
 
-        updated.Update("Renamed", null, OriginalStart, OriginalStart.AddHours(5), Now);
+        updated.Update("Renamed", null, OriginalStart, OriginalStart.AddHours(5), null, Now);
 
         updated.StartsAt.ShouldBe(OriginalStart);
         updated.Title.ShouldBe("Renamed");
@@ -43,7 +43,7 @@ public sealed class EventUpdateTests
     {
         var updated = NewEvent();
 
-        updated.Update("Renamed", null, OriginalStart.ToOffset(TimeSpan.FromHours(-5)), OriginalStart.AddHours(5), Now);
+        updated.Update("Renamed", null, OriginalStart.ToOffset(TimeSpan.FromHours(-5)), OriginalStart.AddHours(5), null, Now);
 
         updated.StartsAt.ShouldBe(OriginalStart);
     }
@@ -51,7 +51,7 @@ public sealed class EventUpdateTests
     [Fact]
     public void Moving_the_start_to_a_different_past_time_is_rejected()
     {
-        ShouldFail(e => e.Update("Title", null, OriginalStart.AddMinutes(1), OriginalStart.AddHours(5), Now), "startsAt");
+        ShouldFail(e => e.Update("Title", null, OriginalStart.AddMinutes(1), OriginalStart.AddHours(5), null, Now), "startsAt");
     }
 
     [Theory]
@@ -59,25 +59,25 @@ public sealed class EventUpdateTests
     [InlineData("   ")]
     public void Title_is_required(string? title)
     {
-        ShouldFail(e => e.Update(title!, null, Now.AddDays(1), Now.AddDays(2), Now), "title");
+        ShouldFail(e => e.Update(title!, null, Now.AddDays(1), Now.AddDays(2), null, Now), "title");
     }
 
     [Fact]
     public void Title_over_200_characters_is_rejected()
     {
-        ShouldFail(e => e.Update(new string('a', 201), null, Now.AddDays(1), Now.AddDays(2), Now), "title");
+        ShouldFail(e => e.Update(new string('a', 201), null, Now.AddDays(1), Now.AddDays(2), null, Now), "title");
     }
 
     [Fact]
     public void Description_over_4000_characters_is_rejected()
     {
-        ShouldFail(e => e.Update("Title", new string('d', 4001), Now.AddDays(1), Now.AddDays(2), Now), "description");
+        ShouldFail(e => e.Update("Title", new string('d', 4001), Now.AddDays(1), Now.AddDays(2), null, Now), "description");
     }
 
     [Fact]
     public void End_not_after_start_is_rejected()
     {
-        ShouldFail(e => e.Update("Title", null, Now.AddDays(1), Now.AddDays(1), Now), "endsAt");
+        ShouldFail(e => e.Update("Title", null, Now.AddDays(1), Now.AddDays(1), null, Now), "endsAt");
     }
 
     [Fact]
@@ -85,13 +85,13 @@ public sealed class EventUpdateTests
     {
         var updated = NewEvent();
 
-        Should.Throw<DomainValidationException>(() => updated.Update("New", null, Now.AddDays(2), Now.AddDays(1), Now));
+        Should.Throw<DomainValidationException>(() => updated.Update("New", null, Now.AddDays(2), Now.AddDays(1), null, Now));
 
         updated.Title.ShouldBe("Original");
         updated.StartsAt.ShouldBe(OriginalStart);
     }
 
-    private static Event NewEvent() => Event.Create("Original", "Original description", OriginalStart, OriginalStart.AddHours(3), CreatedAt);
+    private static Event NewEvent() => Event.Create("Original", "Original description", OriginalStart, OriginalStart.AddHours(3), null, CreatedAt);
 
     private static void ShouldFail(Action<Event> update, string field)
     {

@@ -11,9 +11,9 @@ are recorded as ADRs in [adr/](adr/README.md), and the requirements in
 ```mermaid
 flowchart LR
     Api["Acme.Ticketing.Api<br/>controllers, request DTOs + validators,<br/>middleware, security, observability"]
-    App["Acme.Ticketing.Application<br/>EventService, AuditRecordService,<br/>identity holders, roles + permissions,<br/>repository and context abstractions"]
-    Dom["Acme.Ticketing.Domain<br/>Event, Organizer, AuditRecord and their rules,<br/>Entity, ITenantOwned, ISoftDeletable, IAuditable"]
-    Inf["Acme.Ticketing.Infrastructure<br/>EF Core + PostgreSQL, migrations,<br/>interceptors, organizer directory, seeding"]
+    App["Acme.Ticketing.Application<br/>EventService, VenueService, TicketTypeService,<br/>AuditRecordService, identity holders,<br/>roles + permissions, repository and context abstractions"]
+    Dom["Acme.Ticketing.Domain<br/>Event (root of its TicketTypes), Venue, Organizer,<br/>AuditRecord and their rules; ISO reference tables;<br/>Entity, ITenantOwned, ISoftDeletable, IAuditable"]
+    Inf["Acme.Ticketing.Infrastructure<br/>EF Core + PostgreSQL, migrations, row locks,<br/>interceptors, organizer directory, NodaTime<br/>time zone catalog, seeding"]
 
     Api --> App --> Dom
     Inf --> App
@@ -22,14 +22,20 @@ flowchart LR
 ```
 
 - **Domain** has no framework or database references. `Event.Create` and `event.Update` are the only
-  way to create or change an event, and they enforce its rules (title, description, start, end).
-  `Organizer` (the tenant) and the append-only `AuditRecord` are created only through their factories.
-- **Application** holds use cases (`EventService`, `AuditRecordService`), the identity model
+  way to create or change an event, and they enforce its rules (title, description, start, end, venue
+  capacity, sales periods). `Event` is the aggregate root of its ticket types: `AddTicketType`,
+  `UpdateTicketType` and `RemoveTicketType` are the only way to change them and enforce every rule that
+  spans them. `Venue.Create` / `venue.Update` enforce the venue rules. `CountryCodes` and `CurrencyCodes`
+  are the ISO tables those rules use ([0016](adr/0016-reference-data-and-money.md)). `Organizer` (the
+  tenant) and the append-only `AuditRecord` are created only through their factories.
+- **Application** holds use cases (`EventService`, `VenueService`, `TicketTypeService`, `AuditRecordService`), the identity model
   (`Permissions`, `Roles`, `RolePermissions`, and the scoped `TenantContext` / `CurrentUser` holders) and
-  the interfaces Infrastructure implements: `IRepository<T>`, `IEventRepository`, `IAuditRecordReader`,
-  `IOrganizerDirectory`, `IUnitOfWork`, `ITenantContext`, `ICurrentUser`, `ICorrelationContext`.
+  the interfaces Infrastructure implements: `IRepository<T>`, `IEventRepository`, `IVenueRepository`,
+  `ITicketTypeRepository`, `IAuditRecordReader`, `IOrganizerDirectory`, `IUnitOfWork`, `ITimeZoneCatalog`,
+  `ITenantContext`, `ICurrentUser`, `ICorrelationContext`.
 - **Infrastructure** implements them with EF Core and PostgreSQL. Provider-specific code (Npgsql,
-  PostgreSQL error codes, Npgsql tracing) lives only here.
+  PostgreSQL error codes, row-lock SQL, generated columns, Npgsql tracing) lives only here, and so does
+  NodaTime, whose embedded IANA database backs `ITimeZoneCatalog`.
 - **Api** is the HTTP boundary: request DTOs and FluentValidation validators, Mapperly mapping to
   commands, controllers, middleware, logging, tracing, health and OpenAPI, and everything HTTP-specific
   about security in `Security/`: JWT bearer, the request-identity middleware, permission and
@@ -83,11 +89,13 @@ R33):
 ### Responses and errors
 
 - Success: actions return plain models; `EnvelopeResultFilter` wraps every 2xx object result as
-  `{ "data": ..., "meta": { ... } }`. A `PagedResult<T>` puts paging in `meta`.
+  `{ "data": ..., "meta": { ... } }`. A `PagedResult<T>` puts paging in `meta`, plus its `Extra` values
+  (the ticket type list adds `ticketsOffered`).
 - Errors: every 4xx/5xx is `application/problem+json` with `traceId` and `correlationId`, whoever
   produces it (`GlobalExceptionHandler`, `[ApiController]`, model binding, the validation filter,
   status code pages). Exceptions map as: domain or request validation → 400, `NotFoundException` →
-  404, `ConflictException` → 409, oversize body → 413, anything else → 500 with no details outside
+  404, `ConflictException` and the domain's `DomainConflictException` (a ticket type name already
+  used in its event) → 409, oversize body → 413, anything else → 500 with no details outside
   Development.
 - Each failure is logged exactly once with its correlation ID: by `GlobalExceptionHandler` for
   exceptions, by `ErrorResponseLoggingMiddleware` for everything else. Framework events that would
@@ -110,7 +118,8 @@ flowchart LR
 
 - The organizer comes only from the validated `tenant_id` claim; headers, query, route and body are
   never read. Reading `TenantId` before it is set throws, so a query never runs unscoped.
-- Each operation names one permission (`events:read`, `events:write`, `audit:read`) with
+- Each operation names one permission (`events:read`, `events:write`, `audit:read`, `venues:read`,
+  `venues:write`, `ticket-types:read`, `ticket-types:write`) with
   `[Authorize(Policy = ...)]`; the policy also requires the organizer to be on the `organizers` list and
   active. The role table exists only in `RolePermissions` ([0012](adr/0012-tenant-from-claims-permission-policies-organizers.md)).
 - **Work outside a request** (the development seeder now, background workers in 005) creates a scope per
@@ -180,6 +189,57 @@ sequenceDiagram
 every update and soft delete by `AuditVersionInterceptor`. A stale, resent or racing update always
 gets 409 and changes nothing. A database constraint violation also maps to 409.
 
+## Venues, ticket types and the capacity write path
+
+Venues (`/api/v1/venues`) are a top-level resource; ticket types are nested under their event
+(`/api/v1/events/{eventId}/ticket-types`) and are reached only through it, so an event that is unknown,
+deleted or another organizer's gives 404 for every ticket type operation. An event may have a venue
+(`venueId`); the event response shows it as `venue: { id, name }`.
+
+The rule "an event's ticket types offer no more tickets than its venue holds" spans many rows, so each
+write that can affect it runs in one transaction (`IUnitOfWork.ExecuteInTransactionAsync`), takes row
+locks in a fixed order, and only then loads and checks the state
+([0015](adr/0015-capacity-row-locks.md)):
+
+| Operation | Locks, in order |
+|---|---|
+| Ticket type create / update / delete | event `FOR UPDATE` → its venue `FOR SHARE` (if any) |
+| Event update | event `FOR UPDATE` → new venue `FOR SHARE` (if any) |
+| Event create with a venue | venue `FOR SHARE` |
+| Venue update, venue delete | venue `FOR UPDATE` (events are only read) |
+| Event delete (soft) | unchanged: versioned `UPDATE` |
+
+```mermaid
+sequenceDiagram
+    participant S as TicketTypeService
+    participant R as Repositories
+    participant E as Event aggregate
+    participant D as PostgreSQL
+    S->>D: BEGIN (read committed)
+    S->>R: events.LockAsync(eventId)
+    R->>D: SELECT venue_id … FOR UPDATE (tenant_id, is_deleted named)
+    S->>R: venues.LockAsync(venueId, shared)
+    R->>D: SELECT 1 … FOR SHARE
+    S->>R: events.GetForChangeAsync (event + venue + ticket types, tracked)
+    S->>E: AddTicketType / UpdateTicketType / RemoveTicketType (rules #1–#7)
+    S->>D: SaveChanges: ticket type row + its audit record
+    S->>D: COMMIT (locks released)
+```
+
+- The lock SQL is raw, so it names `tenant_id` (and `is_deleted = false` for events) itself; it returns
+  only existence and the event's venue ID, and a foreign or deleted row takes no lock. Everything loaded
+  afterwards goes through the normal filters. The repositories refuse to lock outside a transaction.
+- A writer that waited on a lock re-reads the state and gets the same 400 capacity error it would get
+  without the race, never 409; the body `version` still decides 409 for stale edits.
+- Ticket type changes leave the event entry unchanged, so the event's version and stamps never move.
+  `EventRepository.Update` marks only the event's own entry modified (`DbSet.Update` would also mark the
+  loaded venue and ticket types and write false audit records), and a ticket type update marks only that
+  ticket type, so an update that changes nothing still gets a new version and an audit record.
+- Names are unique ignoring case through a stored generated `normalized_name` column with a unique index;
+  the unit of work maps a violation of either index to the same 409 detail as the check before it.
+- Prices are exact decimals normalized to the currency's minor units and stored as unconstrained
+  `numeric`, so `"25.00"` → `"30.00"` reads the same in the API, the database and audit records.
+
 ## Timestamps
 
 All timestamps are `DateTimeOffset` in UTC, truncated to whole microseconds (PostgreSQL precision).
@@ -210,12 +270,17 @@ publishers will forward. Feature 002 leaves three more seams:
 
 - **Cache (`INT-04`)**: a cached decorator of `IOrganizerDirectory`, invalidated on suspension so it
   keeps "next request" semantics; the rate limiter's partition key function, for a shared Redis-backed
-  limiter instead of per-instance counters.
+  limiter instead of per-instance counters; and, from feature 003, cached decorators of the venue and
+  ticket type reads (`IVenueRepository.GetByIdAsync`/`SearchAsync`, `ITicketTypeRepository`), with
+  tenant-scoped keys and invalidation on each write. The lock and change paths must keep reading the
+  database.
+- **Object storage (`INT-05`)**: `Venue` can gain an image reference without changing existing fields.
 - **Service-to-service auth (`SEC-03`)**: permission policies don't care where a permission comes from,
   so a handler that maps client-credentials scopes to the same `Permissions` sits next to
   `PermissionHandler`.
-- **Audited actions that are not CRUD** (refunds, price changes): an Application `IAuditTrail.Record(...)`
-  that adds an `AuditRecord.Create(...)` to the current unit of work.
+- **Audited actions that are not CRUD** (refunds): an Application `IAuditTrail.Record(...)` that adds an
+  `AuditRecord.Create(...)` to the current unit of work. Price changes need none: they are
+  `ticket-type.updated` records with the old and new price.
 
 ## Delivery
 

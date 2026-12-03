@@ -217,6 +217,161 @@ public sealed class AuditTrailTests(ApiFactory factory) : IntegrationTestBase(fa
         }
     }
 
+    [Fact]
+    public async Task Venue_create_update_and_delete_each_write_one_record()
+    {
+        var before = DateTimeOffset.UtcNow.AddSeconds(-1);
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/venues") { Content = JsonContent.Create(VenueBody("Riverside Hall", 800, null)) };
+        request.Headers.Add("X-Correlation-ID", "audit-venue-1");
+        var created = await Ada.SendAsync(request);
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var id = (await ReadJsonAsync(created))["data"]!["id"]!.GetValue<Guid>();
+
+        var updated = await Ada.PutAsJsonAsync($"/api/v1/venues/{id}", VenueBody("Riverside Hall", 900, 1));
+        updated.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var deleted = await Ada.DeleteAsync($"/api/v1/venues/{id}");
+        deleted.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        var records = await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, id);
+        records.Select(r => r.Action).ShouldBe(["venue.created", "venue.updated", "venue.deleted"]);
+        records.ShouldAllBe(r => r.ItemType == "venue" && r.ActorId == "ada" && r.ActorName == "Ada Lovelace" && r.Outcome == "Succeeded");
+        ShouldHaveOccurredBetween(records, before, DateTimeOffset.UtcNow.AddSeconds(1));
+        records[0].CorrelationId.ShouldBe("audit-venue-1");
+        records[1].CorrelationId.ShouldBe(CorrelationIdOf(updated));
+        records[2].CorrelationId.ShouldBe(CorrelationIdOf(deleted));
+        records[1].Changes.ShouldBe([new AuditChangeRow("capacity", "800", "900")]);
+        records[0].Changes.ShouldBeEmpty();
+        records[2].Changes.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Ticket_type_changes_write_ticket_type_records_with_the_old_and_new_price_and_none_for_the_event()
+    {
+        var eventId = (await CreateAsync(Ada, "Spring Jazz Night"))["id"]!.GetValue<Guid>();
+        var route = $"/api/v1/events/{eventId}/ticket-types";
+        var before = DateTimeOffset.UtcNow.AddSeconds(-1);
+
+        var created = await Ada.PostAsJsonAsync(route, TicketTypeBody(25m, "EUR", 300, null));
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var id = (await ReadJsonAsync(created))["data"]!["id"]!.GetValue<Guid>();
+        var responses = new List<HttpResponseMessage> { created };
+        foreach (var (body, version) in new[] { (TicketTypeBody(30m, "EUR", 300, 1), 1), (TicketTypeBody(30m, "EUR", 300, 2), 2), (TicketTypeBody(3000m, "JPY", 250, 3), 3) })
+        {
+            var updated = await Ada.PutAsJsonAsync($"{route}/{id}", body);
+            updated.StatusCode.ShouldBe(HttpStatusCode.OK, $"update to version {version + 1}");
+            responses.Add(updated);
+        }
+
+        var deleted = await Ada.DeleteAsync($"{route}/{id}");
+        deleted.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        responses.Add(deleted);
+
+        var records = await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, id);
+        records.Select(r => r.Action).ShouldBe(
+            ["ticket-type.created", "ticket-type.updated", "ticket-type.updated", "ticket-type.updated", "ticket-type.deleted"]);
+        records.ShouldAllBe(r => r.ItemType == "ticket-type" && r.ActorId == "ada" && r.ActorName == "Ada Lovelace" && r.Outcome == "Succeeded");
+        records.Select(r => r.CorrelationId).ShouldBe(responses.Select(CorrelationIdOf));
+        ShouldHaveOccurredBetween(records, before, DateTimeOffset.UtcNow.AddSeconds(1));
+        records[1].Changes.ShouldBe([new AuditChangeRow("price", "25.00", "30.00")]);
+        records[2].Changes.ShouldBeEmpty();
+        records[3].Changes.ShouldBe(
+            [new AuditChangeRow("price", "30.00", "3000"), new AuditChangeRow("currency", "EUR", "JPY"), new AuditChangeRow("quantity", "300", "250")],
+            ignoreOrder: true);
+
+        // Ticket type changes leave the event untouched: its only record is its creation.
+        (await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, eventId)).Select(r => r.Action).ShouldBe(["event.created"]);
+    }
+
+    [Fact]
+    public async Task Setting_changing_and_removing_an_events_venue_is_recorded_on_the_event()
+    {
+        var first = await TestData.InsertVenueAsync(Factory.ConnectionString, name: "First hall");
+        var second = await TestData.InsertVenueAsync(Factory.ConnectionString, name: "Second hall");
+        var created = await CreateAsync(Ada, "Spring Jazz Night");
+        var id = created["id"]!.GetValue<Guid>();
+
+        (await Ada.PutAsJsonAsync($"/api/v1/events/{id}", WithVenue(created, first, 1))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Ada.PutAsJsonAsync($"/api/v1/events/{id}", WithVenue(created, second, 2))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Ada.PutAsJsonAsync($"/api/v1/events/{id}", WithVenue(created, null, 3))).StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var records = await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, id);
+        records.Select(r => r.Action).ShouldBe(["event.created", "event.updated", "event.updated", "event.updated"]);
+        records[1].Changes.ShouldBe([new AuditChangeRow("venueId", null, first.ToString())]);
+        records[2].Changes.ShouldBe([new AuditChangeRow("venueId", first.ToString(), second.ToString())]);
+        records[3].Changes.ShouldBe([new AuditChangeRow("venueId", second.ToString(), null)]);
+        (await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, first)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Refused_venue_and_ticket_type_changes_write_no_record()
+    {
+        var venue = await TestData.InsertVenueAsync(Factory.ConnectionString, name: "Small hall", capacity: 100);
+        await TestData.InsertVenueAsync(Factory.ConnectionString, name: "Taken name");
+        var eventId = await TestData.InsertEventAsync(Factory.ConnectionString, venueId: venue);
+        var ticketType = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId, name: "General admission", quantity: 80);
+        var ended = await TestData.InsertEventAsync(Factory.ConnectionString, startsAt: DateTimeOffset.UtcNow.AddHours(-5), endsAt: DateTimeOffset.UtcNow.AddHours(-1));
+        var route = $"/api/v1/events/{eventId}/ticket-types";
+        var door = ClientFor("dora", TestData.OrganizerA, [TestTokens.DoorStaff]);
+
+        (await Ada.PostAsJsonAsync(route, TicketTypeBody(10m, "EUR", 50, null, "VIP"))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Ada.PostAsJsonAsync(route, TicketTypeBody(10m, "USD", 1, null, "VIP"))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Ada.PostAsJsonAsync(route, TicketTypeBody(10m, "EUR", 1, null, "general admission"))).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await Ada.PutAsJsonAsync($"{route}/{ticketType}", TicketTypeBody(10m, "EUR", 80, 9, "General admission"))).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await Ada.PostAsJsonAsync($"/api/v1/events/{ended}/ticket-types", TicketTypeBody(10m, "EUR", 1, null))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await door.PostAsJsonAsync("/api/v1/venues", VenueBody("Door hall", 10, null))).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await Ada.PostAsJsonAsync("/api/v1/venues", VenueBody("taken NAME", 10, null))).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await Ada.PutAsJsonAsync($"/api/v1/venues/{venue}", VenueBody("Small hall", 50, 1))).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Ada.PutAsJsonAsync($"/api/v1/venues/{venue}", VenueBody("Small hall", 100, 4))).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await Ada.DeleteAsync($"/api/v1/venues/{venue}")).StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        (await TestData.CountAuditRecordsAsync(Factory.ConnectionString)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Soft_deleting_an_event_writes_only_the_event_record_and_keeps_its_ticket_types()
+    {
+        var eventId = (await CreateAsync(Ada, "Spring Jazz Night"))["id"]!.GetValue<Guid>();
+        var created = await Ada.PostAsJsonAsync($"/api/v1/events/{eventId}/ticket-types", TicketTypeBody(25m, "EUR", 100, null));
+        var ticketType = (await ReadJsonAsync(created))["data"]!["id"]!.GetValue<Guid>();
+
+        (await Ada.DeleteAsync($"/api/v1/events/{eventId}")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        (await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, eventId)).Select(r => r.Action).ShouldBe(["event.created", "event.deleted"]);
+        (await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, ticketType)).Select(r => r.Action).ShouldBe(["ticket-type.created"]);
+        (await TestData.ReadTicketTypeAsync(Factory.ConnectionString, ticketType)).ShouldNotBeNull();
+    }
+
+    private static void ShouldHaveOccurredBetween(IEnumerable<AuditRow> records, DateTimeOffset from, DateTimeOffset to)
+    {
+        foreach (var record in records)
+        {
+            record.OccurredAt.ShouldBeInRange(from, to, record.Action);
+        }
+    }
+
+    private static object VenueBody(string name, int capacity, long? version) => new
+    {
+        name,
+        addressLine1 = "Uferstraße 12",
+        city = "Berlin",
+        country = "DE",
+        timeZone = "Europe/Berlin",
+        capacity,
+        version,
+    };
+
+    private static object TicketTypeBody(decimal price, string currency, int quantity, long? version, string name = "General admission") =>
+        new { name, price, currency, quantity, version };
+
+    private static object WithVenue(JsonNode created, Guid? venueId, long version) => new
+    {
+        title = created["title"]!.GetValue<string>(),
+        startsAt = created["startsAt"]!.GetValue<DateTimeOffset>(),
+        endsAt = created["endsAt"]!.GetValue<DateTimeOffset>(),
+        venueId,
+        version,
+    };
+
     private static object NewEvent(string title)
     {
         var start = DateTimeOffset.UtcNow.AddDays(30);

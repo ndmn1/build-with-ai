@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using Acme.Ticketing.IntegrationTests.Infrastructure;
 
@@ -188,6 +189,62 @@ public sealed class ListAuditRecordsTests(ApiFactory factory) : IntegrationTestB
         page["data"]!.AsArray().ShouldBeEmpty();
         page["meta"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
     }
+
+    [Fact]
+    public async Task A_venues_whole_history_is_listed_newest_first_even_after_it_was_deleted()
+    {
+        var created = await Client.PostAsJsonAsync("/api/v1/venues", new
+        {
+            name = "Riverside Hall",
+            addressLine1 = "Uferstraße 12",
+            city = "Berlin",
+            country = "DE",
+            timeZone = "Europe/Berlin",
+            capacity = 800,
+        });
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var id = (await ReadJsonAsync(created))["data"]!["id"]!.GetValue<Guid>();
+        (await Client.PutAsJsonAsync($"/api/v1/venues/{id}", new
+        {
+            name = "Riverside Hall",
+            addressLine1 = "Uferstraße 12",
+            city = "Berlin",
+            country = "DE",
+            timeZone = "Europe/Berlin",
+            capacity = 900,
+            version = 1,
+        })).StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Client.DeleteAsync($"/api/v1/venues/{id}")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        var page = await ListAsync(Client, $"?itemType=venue&itemId={id}");
+
+        Actions(page).ShouldBe(["venue.deleted", "venue.updated", "venue.created"]);
+        page["data"]!.AsArray().ShouldAllBe(r => r!["itemType"]!.GetValue<string>() == "venue" && r["itemId"]!.GetValue<Guid>() == id);
+    }
+
+    [Fact]
+    public async Task A_ticket_types_whole_history_is_listed_newest_first_even_after_it_was_deleted()
+    {
+        var eventId = (await CreateEventAsync())["id"]!.GetValue<Guid>();
+        var route = $"/api/v1/events/{eventId}/ticket-types";
+        var created = await Client.PostAsJsonAsync(route, new { name = "General admission", price = 25, currency = "EUR", quantity = 100 });
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var id = (await ReadJsonAsync(created))["data"]!["id"]!.GetValue<Guid>();
+        (await Client.PutAsJsonAsync($"{route}/{id}", new { name = "General admission", price = 30, currency = "EUR", quantity = 100, version = 1 }))
+            .StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await Client.DeleteAsync($"{route}/{id}")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
+        var page = await ListAsync(Client, $"?itemType=ticket-type&itemId={id}");
+
+        Actions(page).ShouldBe(["ticket-type.deleted", "ticket-type.updated", "ticket-type.created"]);
+        var priceChange = page["data"]![1]!["changes"]!.AsArray().ShouldHaveSingleItem()!;
+        priceChange["field"]!.GetValue<string>().ShouldBe("price");
+        priceChange["oldValue"]!.GetValue<string>().ShouldBe("25.00");
+        priceChange["newValue"]!.GetValue<string>().ShouldBe("30.00");
+        (await ListAsync(Client, $"?itemType=event&itemId={id}"))["data"]!.AsArray().ShouldBeEmpty();
+    }
+
+    private static List<string> Actions(JsonNode page) => [.. page["data"]!.AsArray().Select(r => r!["action"]!.GetValue<string>())];
 
     private Task<Guid> Insert(
         Guid tenant,

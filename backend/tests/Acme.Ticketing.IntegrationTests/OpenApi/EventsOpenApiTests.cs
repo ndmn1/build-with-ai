@@ -55,7 +55,7 @@ public sealed class EventsOpenApiTests : IAsyncLifetime
             .Select(p => p!["name"]!.GetValue<string>())
             .ToList();
 
-        parameters.ShouldBe(["page", "pageSize", "title", "startsFrom", "startsTo", "sort"], ignoreOrder: true);
+        parameters.ShouldBe(["page", "pageSize", "title", "startsFrom", "startsTo", "venueId", "sort"], ignoreOrder: true);
     }
 
     [Fact]
@@ -70,6 +70,44 @@ public sealed class EventsOpenApiTests : IAsyncLifetime
             || name.EndsWith("Response", StringComparison.Ordinal)
             || name.Contains("Envelope", StringComparison.Ordinal)
             || name.EndsWith("ProblemDetails", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void The_venue_filter_is_an_optional_uuid()
+    {
+        var venueId = _document["paths"]!["/api/v1/events"]!["get"]!["parameters"]!.AsArray()
+            .Single(p => p!["name"]!.GetValue<string>() == "venueId")!;
+
+        venueId["in"]!.GetValue<string>().ShouldBe("query");
+        (venueId["required"]?.GetValue<bool>() ?? false).ShouldBeFalse();
+        venueId["schema"]!["format"]!.GetValue<string>().ShouldBe("uuid");
+    }
+
+    [Theory]
+    [InlineData("CreateEventRequest")]
+    [InlineData("UpdateEventRequest")]
+    public void Create_and_update_requests_take_an_optional_venue_id(string schema)
+    {
+        var request = _document["components"]!["schemas"]![schema]!;
+        var venueId = request["properties"]!["venueId"]!;
+
+        venueId["format"]!.GetValue<string>().ShouldBe("uuid");
+        (request["required"]?.AsArray().Select(r => r!.GetValue<string>()) ?? Enumerable.Empty<string>()).ShouldNotContain("venueId");
+    }
+
+    [Fact]
+    public void The_event_response_adds_only_a_nullable_venue_with_id_and_name()
+    {
+        var schemas = _document["components"]!["schemas"]!;
+        var properties = schemas["EventResponse"]!["properties"]!.AsObject();
+
+        properties.Select(p => p.Key).ShouldBe(
+            ["id", "title", "description", "startsAt", "endsAt", "venue", "version", "createdAt", "createdBy", "updatedAt", "updatedBy"],
+            ignoreOrder: true);
+        properties["venue"]!.ToJsonString().ShouldContain("EventVenueResponse");
+        schemas["EventVenueResponse"]!["properties"]!.AsObject().Select(p => p.Key).ShouldBe(["id", "name"], ignoreOrder: true);
+        schemas["EventResponse"]!.ToJsonString().ShouldNotContain("ticketTypes", Case.Insensitive);
+        schemas["EventResponse"]!.ToJsonString().ShouldNotContain("tenant", Case.Insensitive);
     }
 
     private static string SchemaRef(JsonNode mediaType)

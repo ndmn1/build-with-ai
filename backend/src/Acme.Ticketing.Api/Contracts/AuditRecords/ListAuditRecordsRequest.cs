@@ -16,7 +16,7 @@ public sealed class ListAuditRecordsRequest
     [FromQuery(Name = "pageSize")]
     public int PageSize { get; set; } = PageRequest.DefaultPageSize;
 
-    /// <summary>Exact item type, for example <c>event</c>.</summary>
+    /// <summary>Exact item type: <c>event</c>, <c>venue</c> or <c>ticket-type</c>.</summary>
     [FromQuery(Name = "itemType")]
     public string? ItemType { get; set; }
 
@@ -28,7 +28,7 @@ public sealed class ListAuditRecordsRequest
     [FromQuery(Name = "actorId")]
     public string? ActorId { get; set; }
 
-    /// <summary>Exact action, for example <c>event.deleted</c>.</summary>
+    /// <summary>Exact action, for example <c>event.deleted</c>, <c>venue.updated</c> or <c>ticket-type.created</c>.</summary>
     [FromQuery(Name = "action")]
     public string? Action { get; set; }
 

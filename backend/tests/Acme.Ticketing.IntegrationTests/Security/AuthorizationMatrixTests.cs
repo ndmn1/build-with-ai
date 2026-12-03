@@ -27,6 +27,16 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
         ("PUT", "/api/v1/events/{id}", Permissions.EventsWrite),
         ("DELETE", "/api/v1/events/{id}", Permissions.EventsWrite),
         ("GET", "/api/v1/audit-records", Permissions.AuditRead),
+        ("GET", "/api/v1/venues", Permissions.VenuesRead),
+        ("GET", "/api/v1/venues/{id}", Permissions.VenuesRead),
+        ("POST", "/api/v1/venues", Permissions.VenuesWrite),
+        ("PUT", "/api/v1/venues/{id}", Permissions.VenuesWrite),
+        ("DELETE", "/api/v1/venues/{id}", Permissions.VenuesWrite),
+        ("GET", "/api/v1/events/{eventId}/ticket-types", Permissions.TicketTypesRead),
+        ("GET", "/api/v1/events/{eventId}/ticket-types/{id}", Permissions.TicketTypesRead),
+        ("POST", "/api/v1/events/{eventId}/ticket-types", Permissions.TicketTypesWrite),
+        ("PUT", "/api/v1/events/{eventId}/ticket-types/{id}", Permissions.TicketTypesWrite),
+        ("DELETE", "/api/v1/events/{eventId}/ticket-types/{id}", Permissions.TicketTypesWrite),
     ];
 
     public static TheoryData<string, string, string> ProtectedOperations
@@ -84,7 +94,7 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
     public async Task No_credential_gets_401(string method, string path, string permission)
     {
         _ = permission;
-        var item = await ExistingItemAsync(path, TestData.OrganizerA);
+        var item = await ExistingItemsAsync(path, TestData.OrganizerA);
 
         using var request = Request(method, path, item);
         var response = await AnonymousClient.SendAsync(request);
@@ -96,7 +106,7 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
     [MemberData(nameof(ProtectedOperations))]
     public async Task A_credential_without_the_permission_gets_403(string method, string path, string permission)
     {
-        var item = await ExistingItemAsync(path, TestData.OrganizerA);
+        var item = await ExistingItemsAsync(path, TestData.OrganizerA);
 
         // No role at all, and the strongest role that still lacks this permission.
         var lacking = Roles.All.Where(role => !RolePermissions.For([role]).Contains(permission))
@@ -118,34 +128,70 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
     public async Task Another_organizers_item_gets_404(string method, string path, string permission)
     {
         _ = permission;
-        if (!path.Contains("{id}", StringComparison.Ordinal))
+        if (!path.Contains("{id}", StringComparison.Ordinal) && !path.Contains("{eventId}", StringComparison.Ordinal))
         {
-            // A collection route has no item to protect; isolation of lists is in TenantIsolationTests.
+            // A top-level collection route has no item to protect; isolation of lists is in TenantIsolationTests.
             return;
         }
 
-        var item = await ExistingItemAsync(path, TestData.OrganizerA);
+        // Organizer A's venue, event or ticket type (through A's event), addressed by organizer B's administrator.
+        var item = await ExistingItemsAsync(path, TestData.OrganizerA);
         var adminB = ClientFor("bob", TestData.OrganizerB, [TestTokens.OrganizerAdmin]);
 
         using var request = Request(method, path, item);
         (await adminB.SendAsync(request)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
-    private async Task<Guid> ExistingItemAsync(string path, Guid organizer) =>
-        path.StartsWith("/api/v1/events", StringComparison.Ordinal)
-            ? await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: organizer)
-            : Guid.CreateVersion7();
-
-    private static HttpRequestMessage Request(string method, string path, Guid item)
+    /// <summary>The route parameters of an existing item of <paramref name="organizer"/> for <paramref name="path"/>.</summary>
+    private async Task<IReadOnlyDictionary<string, Guid>> ExistingItemsAsync(string path, Guid organizer)
     {
-        var request = new HttpRequestMessage(new HttpMethod(method), path.Replace("{id}", item.ToString(), StringComparison.Ordinal));
+        if (path.StartsWith("/api/v1/venues", StringComparison.Ordinal))
+        {
+            return new Dictionary<string, Guid> { ["{id}"] = await TestData.InsertVenueAsync(Factory.ConnectionString, tenantId: organizer) };
+        }
+
+        if (path.Contains("/ticket-types", StringComparison.Ordinal))
+        {
+            var eventId = await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: organizer);
+            var ticketTypeId = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId, tenantId: organizer);
+            return new Dictionary<string, Guid> { ["{eventId}"] = eventId, ["{id}"] = ticketTypeId };
+        }
+
+        return new Dictionary<string, Guid>
+        {
+            ["{id}"] = path.StartsWith("/api/v1/events", StringComparison.Ordinal)
+                ? await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: organizer)
+                : Guid.CreateVersion7(),
+        };
+    }
+
+    private static HttpRequestMessage Request(string method, string path, IReadOnlyDictionary<string, Guid> items)
+    {
+        var url = items.Aggregate(path, (current, item) => current.Replace(item.Key, item.Value.ToString(), StringComparison.Ordinal));
+        var request = new HttpRequestMessage(new HttpMethod(method), url);
         if (method is "POST" or "PUT")
         {
-            var start = DateTimeOffset.UtcNow.AddDays(10);
-            request.Content = JsonContent.Create(new { title = "Matrix", startsAt = start, endsAt = start.AddHours(1), version = 1 });
+            request.Content = JsonContent.Create(Body(path));
         }
 
         return request;
+    }
+
+    /// <summary>A valid body for the resource, so only the credential decides the outcome.</summary>
+    private static object Body(string path)
+    {
+        if (path.StartsWith("/api/v1/venues", StringComparison.Ordinal))
+        {
+            return new { name = "Matrix hall", addressLine1 = "Main St 1", city = "Berlin", country = "DE", timeZone = "Europe/Berlin", capacity = 100, version = 1 };
+        }
+
+        if (path.Contains("/ticket-types", StringComparison.Ordinal))
+        {
+            return new { name = "Matrix ticket", price = 10, currency = "EUR", quantity = 10, version = 1 };
+        }
+
+        var start = DateTimeOffset.UtcNow.AddDays(10);
+        return new { title = "Matrix", startsAt = start, endsAt = start.AddHours(1), version = 1 };
     }
 
     /// <summary>Endpoints that exist only in the test host (research R36).</summary>

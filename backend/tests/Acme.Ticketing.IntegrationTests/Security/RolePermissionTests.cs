@@ -57,6 +57,79 @@ public sealed class RolePermissionTests(ApiFactory factory) : IntegrationTestBas
         }
     }
 
+    /// <summary>
+    /// Feature 003, contracts/permissions-and-audit.md "Permissions per new operation" (FR-220, US4-1). Placeholders:
+    /// <c>{venueId}</c> a venue no event uses, <c>{eventId}</c> an event without a venue, <c>{ticketTypeId}</c> its ticket type.
+    /// </summary>
+    public static TheoryData<string, string, string, HttpStatusCode> VenueAndTicketTypePermissionTable { get; } = Table(
+        (TestTokens.OrganizerAdmin, new[] { HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.Created, HttpStatusCode.OK, HttpStatusCode.NoContent }),
+        (TestTokens.EventManager, new[] { HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.Created, HttpStatusCode.OK, HttpStatusCode.NoContent }),
+        (TestTokens.DoorStaff, new[] { HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden }),
+        ("guest", new[] { HttpStatusCode.Forbidden, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden }));
+
+    [Theory]
+    [MemberData(nameof(VenueAndTicketTypePermissionTable))]
+    public async Task Each_role_gets_exactly_its_venue_and_ticket_type_permissions(string role, string method, string path, HttpStatusCode expected)
+    {
+        var venue = await TestData.InsertVenueAsync(Factory.ConnectionString, name: "Existing venue");
+        var eventId = await TestData.InsertEventAsync(Factory.ConnectionString, title: "Existing");
+        var ticketType = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId, name: "Existing type");
+        var client = ClientFor($"user-{role}", TestData.OrganizerA, [role]);
+        var url = path
+            .Replace("{venueId}", venue.ToString(), StringComparison.Ordinal)
+            .Replace("{eventId}", eventId.ToString(), StringComparison.Ordinal)
+            .Replace("{ticketTypeId}", ticketType.ToString(), StringComparison.Ordinal);
+
+        using var request = NewResourceRequest(method, url);
+        var response = await client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(expected, await response.Content.ReadAsStringAsync());
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            await ShouldBeForbiddenAsync(response);
+            (await TestData.ReadVenueAsync(Factory.ConnectionString, venue))!.Value.ShouldBe((500, 1L, "Existing venue"));
+            (await TestData.ReadTicketTypeAsync(Factory.ConnectionString, ticketType))!.Value.Version.ShouldBe(1);
+            (await TestData.CountRowsAsync(Factory.ConnectionString, "venues")).ShouldBe(1);
+            (await TestData.CountRowsAsync(Factory.ConnectionString, "ticket_types")).ShouldBe(1);
+        }
+    }
+
+    [Theory]
+    [InlineData("POST", "/api/v1/venues")]
+    [InlineData("PUT", "/api/v1/venues/{id}")]
+    [InlineData("DELETE", "/api/v1/venues/{id}")]
+    [InlineData("POST", "/api/v1/events/{id}/ticket-types")]
+    [InlineData("PUT", "/api/v1/events/{id}/ticket-types/{id}")]
+    [InlineData("DELETE", "/api/v1/events/{id}/ticket-types/{id}")]
+    public async Task Door_staff_get_403_on_venue_and_ticket_type_writes_even_for_unknown_ids(string method, string path)
+    {
+        var door = ClientFor("dora", TestData.OrganizerA, [TestTokens.DoorStaff]);
+
+        using var request = NewResourceRequest(method, path.Replace("{id}", Guid.CreateVersion7().ToString(), StringComparison.Ordinal));
+        await ShouldBeForbiddenAsync(await door.SendAsync(request));
+    }
+
+    [Fact]
+    public async Task Door_staff_cannot_set_an_events_venue()
+    {
+        var venue = await TestData.InsertVenueAsync(Factory.ConnectionString);
+        var eventId = await TestData.InsertEventAsync(Factory.ConnectionString, title: "Existing");
+        var door = ClientFor("dora", TestData.OrganizerA, [TestTokens.DoorStaff]);
+        var start = DateTimeOffset.UtcNow.AddDays(10);
+
+        var response = await door.PutAsJsonAsync($"/api/v1/events/{eventId}", new
+        {
+            title = "Existing",
+            startsAt = start,
+            endsAt = start.AddHours(1),
+            venueId = venue,
+            version = 1,
+        });
+
+        await ShouldBeForbiddenAsync(response);
+        (await TestData.ReadEventVenueIdAsync(Factory.ConnectionString, eventId)).ShouldBeNull();
+    }
+
     [Fact]
     public async Task Several_roles_give_the_union_of_their_permissions()
     {
@@ -102,6 +175,51 @@ public sealed class RolePermissionTests(ApiFactory factory) : IntegrationTestBas
         {
             var start = DateTimeOffset.UtcNow.AddDays(10);
             request.Content = JsonContent.Create(new { title = "Changed", startsAt = start, endsAt = start.AddHours(1), version = 1 });
+        }
+
+        return request;
+    }
+
+    /// <summary>The ten feature 003 operations, each with the status <paramref name="rows"/> gives a role, in this order:
+    /// read, read one, create, update, delete.</summary>
+    private static TheoryData<string, string, string, HttpStatusCode> Table(params (string Role, HttpStatusCode[] Statuses)[] rows)
+    {
+        (string Method, string Path)[][] resources =
+        [
+            [("GET", "/api/v1/venues"), ("GET", "/api/v1/venues/{venueId}"), ("POST", "/api/v1/venues"), ("PUT", "/api/v1/venues/{venueId}"), ("DELETE", "/api/v1/venues/{venueId}")],
+            [
+                ("GET", "/api/v1/events/{eventId}/ticket-types"),
+                ("GET", "/api/v1/events/{eventId}/ticket-types/{ticketTypeId}"),
+                ("POST", "/api/v1/events/{eventId}/ticket-types"),
+                ("PUT", "/api/v1/events/{eventId}/ticket-types/{ticketTypeId}"),
+                ("DELETE", "/api/v1/events/{eventId}/ticket-types/{ticketTypeId}"),
+            ],
+        ];
+
+        var data = new TheoryData<string, string, string, HttpStatusCode>();
+        foreach (var (role, statuses) in rows)
+        {
+            foreach (var operations in resources)
+            {
+                for (var i = 0; i < operations.Length; i++)
+                {
+                    data.Add(role, operations[i].Method, operations[i].Path, statuses[i]);
+                }
+            }
+        }
+
+        return data;
+    }
+
+    /// <summary>A request with a valid venue or ticket type body for writes.</summary>
+    private static HttpRequestMessage NewResourceRequest(string method, string url)
+    {
+        var request = new HttpRequestMessage(new HttpMethod(method), url);
+        if (method is "POST" or "PUT")
+        {
+            request.Content = url.Contains("/ticket-types", StringComparison.Ordinal)
+                ? JsonContent.Create(new { name = "New type", price = 10, currency = "EUR", quantity = 10, version = 1 })
+                : JsonContent.Create(new { name = "New venue", addressLine1 = "Main St 1", city = "Berlin", country = "DE", timeZone = "Europe/Berlin", capacity = 100, version = 1 });
         }
 
         return request;

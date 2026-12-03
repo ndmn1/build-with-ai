@@ -21,6 +21,8 @@ public sealed class MigrationTests(ApiFactory factory) : IntegrationTestBase(fac
 {
     private const string InitialCreate = "20261129141951_InitialCreate";
 
+    private const string AddOrganizersAndAuditTrail = "20261130182955_AddOrganizersAndAuditTrail";
+
     [Fact]
     public async Task Upgrading_feature_001_data_registers_every_organizer_and_keeps_every_event()
     {
@@ -128,7 +130,8 @@ public sealed class MigrationTests(ApiFactory factory) : IntegrationTestBase(fac
         byName["is_deleted"].ShouldBe(("is_deleted", "boolean", false, 0));
         byName["deleted_at"].ShouldBe(("deleted_at", "timestamp with time zone", true, 0));
         byName["deleted_by"].ShouldBe(("deleted_by", "character varying", true, 100));
-        columns.Count.ShouldBe(14);
+        byName["venue_id"].ShouldBe(("venue_id", "uuid", true, 0));
+        columns.Count.ShouldBe(15);
 
         var constraints = await QueryAsync(connection,
             "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid = 'events'::regclass",
@@ -146,13 +149,137 @@ public sealed class MigrationTests(ApiFactory factory) : IntegrationTestBase(fac
     }
 
     [Fact]
+    public async Task Upgrading_feature_002_data_keeps_every_event_unchanged_with_no_venue()
+    {
+        var connectionString = await CreateEmptyDatabaseAsync();
+        await using (var db = PostgresFixture.CreateDbContext(connectionString, Guid.Empty))
+        {
+            await db.GetService<IMigrator>().MigrateAsync(AddOrganizersAndAuditTrail);
+        }
+
+        await TestData.InsertOrganizerAsync(connectionString, ApiFactory.DefaultTenantId, "Default organizer");
+        await TestData.InsertEventAsync(connectionString, title: "Current event");
+        await TestData.InsertEventAsync(connectionString, title: "Past event", startsAt: DateTimeOffset.UtcNow.AddDays(-10));
+        await TestData.InsertEventAsync(connectionString, title: "Deleted event", isDeleted: true);
+        await using (var before = new NpgsqlConnection(connectionString))
+        {
+            await before.OpenAsync();
+            await using var describe = new NpgsqlCommand("UPDATE events SET description = 'Kept as is' WHERE title = 'Current event'", before);
+            await describe.ExecuteNonQueryAsync();
+        }
+
+        var rowsBefore = await ReadEventRowsAsync(connectionString, "row_to_json(e)::jsonb");
+
+        await PostgresFixture.MigrateAsync(connectionString);
+
+        (await ReadEventRowsAsync(connectionString, "row_to_json(e)::jsonb - 'venue_id'")).ShouldBe(rowsBefore);
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        var venues = await QueryAsync(connection, "SELECT count(*) FILTER (WHERE venue_id IS NOT NULL), count(*) FROM events", r => (WithVenue: r.GetInt64(0), All: r.GetInt64(1)));
+        venues.ShouldBe([(0L, 3L)]);
+    }
+
+    [Fact]
+    public async Task Migrations_create_the_venue_and_ticket_type_tables_with_their_constraints_and_indexes()
+    {
+        var connectionString = await CreateEmptyDatabaseAsync();
+
+        await PostgresFixture.MigrateAsync(connectionString);
+
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        var constraints = await QueryAsync(connection,
+            """
+            SELECT conname, pg_get_constraintdef(oid), confdeltype::text
+            FROM pg_constraint WHERE conrelid IN ('venues'::regclass, 'ticket_types'::regclass, 'events'::regclass)
+            """,
+            r => (Name: r.GetString(0), Definition: r.GetString(1), OnDelete: r.GetString(2)));
+        var byName = constraints.ToDictionary(c => c.Name);
+        foreach (var name in new[]
+        {
+            "pk_venues", "fk_venues_organizers_tenant_id", "ck_venues_capacity_range",
+            "pk_ticket_types", "fk_ticket_types_events_event_id", "fk_ticket_types_organizers_tenant_id",
+            "ck_ticket_types_price_range", "ck_ticket_types_currency_format", "ck_ticket_types_quantity_range", "ck_ticket_types_sales_period",
+            "fk_events_venues_venue_id",
+        })
+        {
+            byName.ShouldContainKey(name);
+        }
+
+        byName["fk_events_venues_venue_id"].OnDelete.ShouldBe("n");
+        byName["fk_events_venues_venue_id"].Definition.ShouldContain("REFERENCES venues(id) ON DELETE SET NULL");
+        byName["fk_ticket_types_events_event_id"].OnDelete.ShouldBe("a");
+        byName["fk_venues_organizers_tenant_id"].Definition.ShouldContain("ON DELETE RESTRICT");
+        byName["fk_ticket_types_organizers_tenant_id"].Definition.ShouldContain("ON DELETE RESTRICT");
+        byName["ck_venues_capacity_range"].Definition.ShouldContain("1000000");
+        byName["ck_ticket_types_price_range"].Definition.ShouldContain("scale(price) <= 4");
+
+        var indexes = await QueryAsync(connection,
+            "SELECT indexname, indexdef FROM pg_indexes WHERE tablename IN ('venues', 'ticket_types', 'events')",
+            r => (Name: r.GetString(0), Definition: r.GetString(1)));
+        indexes.ShouldContain(i => i.Name == "ux_venues_tenant_id_normalized_name" && i.Definition.Contains("UNIQUE", StringComparison.Ordinal) && i.Definition.Contains("(tenant_id, normalized_name)", StringComparison.Ordinal));
+        indexes.ShouldContain(i => i.Name == "ix_venues_tenant_id_city_id" && i.Definition.Contains("(tenant_id, city, id)", StringComparison.Ordinal));
+        indexes.ShouldContain(i => i.Name == "ix_venues_tenant_id_created_at_id" && i.Definition.Contains("(tenant_id, created_at, id)", StringComparison.Ordinal));
+        indexes.ShouldContain(i => i.Name == "ux_ticket_types_event_id_normalized_name" && i.Definition.Contains("UNIQUE", StringComparison.Ordinal) && i.Definition.Contains("(event_id, normalized_name)", StringComparison.Ordinal));
+        indexes.ShouldContain(i => i.Name == "ix_ticket_types_event_id_price_id" && i.Definition.Contains("(event_id, price, id)", StringComparison.Ordinal));
+        indexes.ShouldContain(i => i.Name == "ix_events_tenant_id_venue_id" && i.Definition.Contains("(tenant_id, venue_id)", StringComparison.Ordinal));
+
+        // EF Core's indexes on the foreign keys whose columns no other index leads with.
+        indexes.ShouldContain(i => i.Name == "ix_events_venue_id" && i.Definition.Contains("(venue_id)", StringComparison.Ordinal));
+        indexes.ShouldContain(i => i.Name == "ix_ticket_types_tenant_id" && i.Definition.Contains("(tenant_id)", StringComparison.Ordinal));
+
+        var columns = await QueryAsync(connection,
+            """
+            SELECT table_name || '.' || column_name, data_type, is_nullable, coalesce(character_maximum_length, 0), is_generated
+            FROM information_schema.columns WHERE table_name IN ('venues', 'ticket_types')
+            """,
+            r => (Name: r.GetString(0), Type: r.GetString(1), Nullable: r.GetString(2) == "YES", Length: r.GetInt32(3), Generated: r.GetString(4)));
+        var column = columns.ToDictionary(c => c.Name);
+        column["venues.country"].ShouldBe(("venues.country", "character", false, 2, "NEVER"));
+        column["venues.time_zone"].ShouldBe(("venues.time_zone", "character varying", false, 64, "NEVER"));
+        column["venues.normalized_name"].ShouldBe(("venues.normalized_name", "character varying", false, 200, "ALWAYS"));
+        column["ticket_types.price"].ShouldBe(("ticket_types.price", "numeric", false, 0, "NEVER"));
+        column["ticket_types.currency"].ShouldBe(("ticket_types.currency", "character", false, 3, "NEVER"));
+        column["ticket_types.normalized_name"].ShouldBe(("ticket_types.normalized_name", "character varying", false, 100, "ALWAYS"));
+        column["ticket_types.sales_starts_at"].Nullable.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Hard_deleting_an_event_that_has_ticket_types_is_refused_by_the_database()
+    {
+        var eventId = await TestData.InsertEventAsync(Factory.ConnectionString);
+        await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId);
+
+        await using var connection = new NpgsqlConnection(Factory.ConnectionString);
+        await connection.OpenAsync();
+        await using var delete = new NpgsqlCommand("DELETE FROM events WHERE id = @id", connection);
+        delete.Parameters.AddWithValue("id", eventId);
+        var failure = await Should.ThrowAsync<PostgresException>(() => delete.ExecuteNonQueryAsync());
+
+        failure.SqlState.ShouldBe(PostgresErrorCodes.ForeignKeyViolation);
+        failure.ConstraintName.ShouldBe("fk_ticket_types_events_event_id");
+    }
+
+    [Fact]
+    public async Task The_database_refuses_a_price_with_too_many_decimals_and_a_lower_case_currency()
+    {
+        var eventId = await TestData.InsertEventAsync(Factory.ConnectionString);
+
+        var scale = await Should.ThrowAsync<PostgresException>(() => TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId, name: "Scale", price: 1.00001m));
+        var currency = await Should.ThrowAsync<PostgresException>(() => TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId, name: "Currency", currency: "eur"));
+
+        scale.ConstraintName.ShouldBe("ck_ticket_types_price_range");
+        currency.ConstraintName.ShouldBe("ck_ticket_types_currency_format");
+    }
+
+    [Fact]
     public async Task A_check_constraint_violation_surfaces_as_a_conflict()
     {
         await using var scope = Factory.Services.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<TenantContext>().Use(ApiFactory.DefaultTenantId);
         var db = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
-        var created = Event.Create("Valid", null, DateTimeOffset.UtcNow.AddDays(1), DateTimeOffset.UtcNow.AddDays(1).AddHours(1), DateTimeOffset.UtcNow);
+        var created = Event.Create("Valid", null, DateTimeOffset.UtcNow.AddDays(1), DateTimeOffset.UtcNow.AddDays(1).AddHours(1), null, DateTimeOffset.UtcNow);
         db.Add(created);
 
         // Bypass the domain rule to prove the database enforces it too.
@@ -182,6 +309,14 @@ public sealed class MigrationTests(ApiFactory factory) : IntegrationTestBase(fac
         }
 
         return new NpgsqlConnectionStringBuilder(Factory.ConnectionString) { Database = name }.ConnectionString;
+    }
+
+    /// <summary>Every event row as JSON text in a fixed order; <paramref name="projection"/> may drop columns.</summary>
+    private static async Task<List<string>> ReadEventRowsAsync(string connectionString, string projection)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        return await QueryAsync(connection, $"SELECT ({projection})::text FROM events e ORDER BY id", r => r.GetString(0));
     }
 
     private static async Task<List<T>> QueryAsync<T>(NpgsqlConnection connection, string sql, Func<NpgsqlDataReader, T> map)

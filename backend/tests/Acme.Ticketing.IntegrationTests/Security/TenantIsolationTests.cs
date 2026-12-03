@@ -1,6 +1,11 @@
 using System.Net;
 using System.Net.Http.Json;
+using Acme.Ticketing.Application.Abstractions;
+using Acme.Ticketing.Application.Events;
+using Acme.Ticketing.Application.Identity;
+using Acme.Ticketing.Application.Venues;
 using Acme.Ticketing.IntegrationTests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Acme.Ticketing.IntegrationTests.Security;
 
@@ -146,6 +151,133 @@ public sealed class TenantIsolationTests(ApiFactory factory) : IntegrationTestBa
         list.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await ReadJsonAsync(list))["data"]!.AsArray().Single()!["title"]!.GetValue<string>().ShouldBe("Kept");
         (await TestData.ReadEventAsync(Factory.ConnectionString, mine))!.Version.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Another_organizers_venues_are_not_listed_found_changed_or_deleted()
+    {
+        var venueA = await TestData.InsertVenueAsync(Factory.ConnectionString, tenantId: TestData.OrganizerA, name: "A's hall");
+        await TestData.InsertVenueAsync(Factory.ConnectionString, tenantId: TestData.OrganizerB, name: "B's hall");
+
+        var listB = await ReadJsonAsync(await AdminB.GetAsync("/api/v1/venues"));
+        var get = await AdminB.GetAsync($"/api/v1/venues/{venueA}");
+        var put = await AdminB.PutAsJsonAsync($"/api/v1/venues/{venueA}", new
+        {
+            name = "Hijacked",
+            addressLine1 = "Main St 1",
+            city = "Berlin",
+            country = "DE",
+            timeZone = "Europe/Berlin",
+            capacity = 1,
+            version = 1,
+        });
+        var delete = await AdminB.DeleteAsync($"/api/v1/venues/{venueA}");
+
+        listB["meta"]!["totalCount"]!.GetValue<int>().ShouldBe(1);
+        listB["data"]!.AsArray().Single()!["name"]!.GetValue<string>().ShouldBe("B's hall");
+        get.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        put.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        delete.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await TestData.ReadVenueAsync(Factory.ConnectionString, venueA))!.Value.ShouldBe((500, 1L, "A's hall"));
+    }
+
+    [Fact]
+    public async Task Another_organizers_events_ticket_types_are_not_reachable()
+    {
+        var eventA = await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: TestData.OrganizerA);
+        var ticketTypeA = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventA, tenantId: TestData.OrganizerA, quantity: 100);
+        var route = $"/api/v1/events/{eventA}/ticket-types";
+        var body = new { name = "Hijack", price = 1, currency = "EUR", quantity = 1, version = 1 };
+
+        var responses = new[]
+        {
+            await AdminB.GetAsync(route),
+            await AdminB.GetAsync($"{route}/{ticketTypeA}"),
+            await AdminB.PostAsJsonAsync(route, body),
+            await AdminB.PutAsJsonAsync($"{route}/{ticketTypeA}", body),
+            await AdminB.DeleteAsync($"{route}/{ticketTypeA}"),
+        };
+
+        foreach (var response in responses)
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.NotFound, $"{response.RequestMessage!.Method} {response.RequestMessage.RequestUri}");
+        }
+
+        (await TestData.CountRowsAsync(Factory.ConnectionString, "ticket_types")).ShouldBe(1);
+        (await TestData.ReadTicketTypeAsync(Factory.ConnectionString, ticketTypeA))!.Value.ShouldBe((100, "25.00", 1L));
+    }
+
+    [Fact]
+    public async Task Another_organizers_venue_cannot_be_attached_and_gets_the_same_error_as_an_unknown_one()
+    {
+        var venueA = await TestData.InsertVenueAsync(Factory.ConnectionString, tenantId: TestData.OrganizerA);
+        var eventB = await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: TestData.OrganizerB, title: "B's event");
+        var start = DateTimeOffset.UtcNow.AddDays(10);
+
+        var create = await AdminB.PostAsJsonAsync("/api/v1/events", new { title = "New", startsAt = start, endsAt = start.AddHours(1), venueId = venueA });
+        var update = await AdminB.PutAsJsonAsync($"/api/v1/events/{eventB}", new { title = "B's event", startsAt = start, endsAt = start.AddHours(1), venueId = venueA, version = 1 });
+        var unknown = await AdminB.PutAsJsonAsync($"/api/v1/events/{eventB}", new { title = "B's event", startsAt = start, endsAt = start.AddHours(1), venueId = Guid.CreateVersion7(), version = 1 });
+
+        foreach (var response in new[] { create, update, unknown })
+        {
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+            (await ReadJsonAsync(response))["errors"]!["venueId"]![0]!.GetValue<string>().ShouldBe("Venue not found.");
+        }
+
+        (await TestData.ReadEventVenueIdAsync(Factory.ConnectionString, eventB)).ShouldBeNull();
+        (await TestData.ReadEventAsync(Factory.ConnectionString, eventB))!.Version.ShouldBe(1);
+        (await TestData.CountEventsAsync(Factory.ConnectionString)).ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Filtering_events_by_another_organizers_venue_returns_nothing()
+    {
+        var venueA = await TestData.InsertVenueAsync(Factory.ConnectionString, tenantId: TestData.OrganizerA);
+        await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: TestData.OrganizerA, venueId: venueA);
+        await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: TestData.OrganizerB);
+
+        var list = await ReadJsonAsync(await AdminB.GetAsync($"/api/v1/events?venueId={venueA}"));
+
+        list["data"]!.AsArray().ShouldBeEmpty();
+        list["meta"]!["totalCount"]!.GetValue<int>().ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Row_locks_find_no_foreign_or_deleted_row_and_take_no_lock_on_it()
+    {
+        var venueA = await TestData.InsertVenueAsync(Factory.ConnectionString, tenantId: TestData.OrganizerA);
+        var eventA = await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: TestData.OrganizerA, venueId: venueA);
+        var deletedB = await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: TestData.OrganizerB, isDeleted: true);
+
+        await using var scopeB = Factory.Services.CreateAsyncScope();
+        scopeB.ServiceProvider.GetRequiredService<TenantContext>().Use(TestData.OrganizerB);
+        var eventsB = scopeB.ServiceProvider.GetRequiredService<IEventRepository>();
+        var venuesB = scopeB.ServiceProvider.GetRequiredService<IVenueRepository>();
+
+        await scopeB.ServiceProvider.GetRequiredService<IUnitOfWork>().ExecuteInTransactionAsync(
+            async ct =>
+            {
+                (await eventsB.LockAsync(eventA, ct)).ShouldBeNull();
+                (await eventsB.LockAsync(deletedB, ct)).ShouldBeNull();
+                (await venuesB.LockAsync(venueA, exclusive: false, ct)).ShouldBeFalse();
+                (await venuesB.LockAsync(venueA, exclusive: true, ct)).ShouldBeFalse();
+
+                // B's transaction is still open: if it had locked A's rows, A's own exclusive locks would wait for it.
+                await using var scopeA = Factory.Services.CreateAsyncScope();
+                scopeA.ServiceProvider.GetRequiredService<TenantContext>().Use(TestData.OrganizerA);
+                var eventsA = scopeA.ServiceProvider.GetRequiredService<IEventRepository>();
+                var venuesA = scopeA.ServiceProvider.GetRequiredService<IVenueRepository>();
+                var lockedByA = scopeA.ServiceProvider.GetRequiredService<IUnitOfWork>().ExecuteInTransactionAsync(
+                    async innerCt =>
+                    {
+                        (await eventsA.LockAsync(eventA, innerCt)).ShouldBe(new EventLock(venueA));
+                        (await venuesA.LockAsync(venueA, exclusive: true, innerCt)).ShouldBeTrue();
+                    },
+                    ct);
+
+                await lockedByA.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            },
+            TestContext.Current.CancellationToken);
     }
 
     private static Guid TenantFor(string kind) => kind == "suspended" ? TestData.OrganizerC : TestData.OrganizerA;

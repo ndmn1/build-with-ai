@@ -29,6 +29,7 @@ public sealed class LayerDependencyTests
     private const string EntityFrameworkCore = @"^Microsoft\.EntityFrameworkCore(\..*)?$";
     private const string AspNetCore = @"^Microsoft\.AspNetCore(\..*)?$";
     private const string Npgsql = @"^Npgsql(\..*)?$";
+    private const string NodaTime = @"^NodaTime(\..*)?$";
 
     [Fact]
     public void Domain_does_not_depend_on_frameworks_databases_or_other_layers()
@@ -71,6 +72,18 @@ public sealed class LayerDependencyTests
         foreach (var assembly in new[] { DomainAssembly, ApplicationAssembly, ApiAssembly })
         {
             AssertNoViolations(TypesIn(assembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(Npgsql));
+        }
+    }
+
+    /// <summary>The IANA time zone database package stays behind ITimeZoneCatalog in Infrastructure (research R42).</summary>
+    [Fact]
+    public void NodaTime_is_referenced_only_from_infrastructure()
+    {
+        foreach (var assembly in new[] { DomainAssembly, ApplicationAssembly, ApiAssembly })
+        {
+            AssertNoViolations(TypesIn(assembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(NodaTime));
+            assembly.GetReferencedAssemblies().Select(a => a.Name!)
+                .ShouldNotContain(n => n.StartsWith("NodaTime", StringComparison.Ordinal));
         }
     }
 

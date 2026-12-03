@@ -6,7 +6,8 @@ namespace Acme.Ticketing.Api.Infrastructure;
 public sealed record Envelope<T>(T Data, EnvelopeMeta Meta);
 
 /// <summary>
-/// Response metadata. Empty (<c>{}</c>) for a single resource; holds the paging fields for a list.
+/// Response metadata. Empty (<c>{}</c>) for a single resource; holds the paging fields for a list, plus any
+/// list-specific values (<see cref="Extra"/>, for example the ticket type list's <c>ticketsOffered</c>; research R47).
 /// </summary>
 public sealed record EnvelopeMeta
 {
@@ -23,4 +24,8 @@ public sealed record EnvelopeMeta
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? TotalPages { get; init; }
+
+    /// <summary>Written as further <c>meta</c> properties next to the paging fields; nothing when null.</summary>
+    [JsonExtensionData]
+    public IDictionary<string, object>? Extra { get; init; }
 }

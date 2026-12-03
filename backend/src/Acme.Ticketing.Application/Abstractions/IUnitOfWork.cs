@@ -13,4 +13,15 @@ public interface IUnitOfWork
     /// retry after a save lost a race (see <see cref="Common.ConflictException.IsConcurrentChange"/>).
     /// </summary>
     void DiscardChanges();
+
+    /// <summary>
+    /// Runs <paramref name="work"/> in one database transaction (read committed) and commits when it completes; any
+    /// exception rolls everything back, audit records included. Row locks taken inside are held until the commit,
+    /// which is how capacity-relevant writes are serialized (research R40). Inside an existing transaction it just
+    /// runs <paramref name="work"/>.
+    /// </summary>
+    Task ExecuteInTransactionAsync(Func<CancellationToken, Task> work, CancellationToken cancellationToken);
+
+    /// <inheritdoc cref="ExecuteInTransactionAsync(Func{CancellationToken, Task}, CancellationToken)"/>
+    Task<T> ExecuteInTransactionAsync<T>(Func<CancellationToken, Task<T>> work, CancellationToken cancellationToken);
 }

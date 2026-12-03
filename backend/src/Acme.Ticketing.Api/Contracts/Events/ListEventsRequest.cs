@@ -32,6 +32,10 @@ public sealed class ListEventsRequest
     [FromQuery(Name = "startsTo")]
     public DateTimeOffset? StartsTo { get; set; }
 
+    /// <summary>Only events at this venue; an unknown or foreign venue gives an empty list.</summary>
+    [FromQuery(Name = "venueId")]
+    public Guid? VenueId { get; set; }
+
     /// <summary><c>title</c>, <c>startsAt</c> or <c>createdAt</c>; prefix with <c>-</c> for descending.</summary>
     [FromQuery(Name = "sort")]
     public string? Sort { get; set; } = DefaultSort;

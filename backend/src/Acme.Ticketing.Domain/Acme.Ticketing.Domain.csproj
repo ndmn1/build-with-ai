@@ -3,4 +3,8 @@
   <PropertyGroup>
     <RootNamespace>Acme.Ticketing.Domain</RootNamespace>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- Unit tests reach the ticket type's internal factory, which only the Event aggregate calls (research R39). -->
+    <InternalsVisibleTo Include="Acme.Ticketing.UnitTests" />
+  </ItemGroup>
 </Project>

@@ -69,6 +69,12 @@ public sealed partial class GlobalExceptionHandler(
             Title = "Conflict",
             Detail = conflict.Message,
         },
+        DomainConflictException domainConflict => new ProblemDetails
+        {
+            Status = StatusCodes.Status409Conflict,
+            Title = "Conflict",
+            Detail = domainConflict.Message,
+        },
         BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => new ProblemDetails
         {
             Status = StatusCodes.Status413PayloadTooLarge,

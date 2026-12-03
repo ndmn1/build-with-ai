@@ -1,12 +1,15 @@
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Audit;
 using Acme.Ticketing.Application.Events;
+using Acme.Ticketing.Application.TicketTypes;
+using Acme.Ticketing.Application.Venues;
 using Acme.Ticketing.Infrastructure.Options;
 using Acme.Ticketing.Infrastructure.Persistence;
 using Acme.Ticketing.Infrastructure.Persistence.Interceptors;
 using Acme.Ticketing.Infrastructure.Persistence.Organizers;
 using Acme.Ticketing.Infrastructure.Persistence.Repositories;
 using Acme.Ticketing.Infrastructure.Persistence.Seeding;
+using Acme.Ticketing.Infrastructure.TimeZones;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
@@ -41,6 +44,9 @@ public static class DependencyInjection
 
         services.TryAddSingleton(TimeProvider.System);
 
+        // IANA time zones from the embedded database, not the host (research R42).
+        services.AddSingleton<ITimeZoneCatalog, NodaTimeZoneCatalog>();
+
         services.AddScoped<AuditTrailInterceptor>();
         services.AddScoped<SoftDeleteInterceptor>();
         services.AddScoped<TenantStampingInterceptor>();
@@ -71,6 +77,8 @@ public static class DependencyInjection
         services.AddScoped(typeof(IRepository<>), typeof(Repository<>));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<IEventRepository, EventRepository>();
+        services.AddScoped<IVenueRepository, VenueRepository>();
+        services.AddScoped<ITicketTypeRepository, TicketTypeRepository>();
         services.AddScoped<IOrganizerDirectory, OrganizerDirectory>();
         services.AddScoped<IAuditRecordReader, AuditRecordReader>();
         services.AddScoped<DevDataSeeder>();
