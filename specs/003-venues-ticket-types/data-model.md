@@ -103,6 +103,7 @@ Constraints and indexes:
 | `ck_ticket_types_sales_period` | `sales_starts_at IS NULL OR sales_ends_at IS NULL OR sales_ends_at > sales_starts_at` | `DAT-05`. |
 | `ux_ticket_types_event_id_normalized_name` | UNIQUE (`event_id`, `normalized_name`) | FR-214, also under races. |
 | `ix_ticket_types_event_id_price_id` | (`event_id`, `price`, `id`) | Default list order. |
+| `ix_ticket_types_tenant_id` | (`tenant_id`) | EF Core convention index for `fk_ticket_types_organizers_tenant_id`: no other index leads with `tenant_id`. |
 
 The event-level rules (sum ≤ capacity, one currency, at most 50, sales end ≤ event end) span
 several rows or tables, so they are enforced by the aggregate under the R40 locks, not by
@@ -112,7 +113,7 @@ constraints.
 
 | Change | Detail |
 |---|---|
-| `VenueId` (`Guid?`) | Column `venue_id uuid NULL`. FK `fk_events_venues_venue_id` → `venues.id` `ON DELETE SET NULL` (only soft-deleted events can still point at a venue being deleted; research R44). Index `ix_events_tenant_id_venue_id` (`tenant_id`, `venue_id`). Audited automatically as `venueId` (FR-223). |
+| `VenueId` (`Guid?`) | Column `venue_id uuid NULL`. FK `fk_events_venues_venue_id` → `venues.id` `ON DELETE SET NULL` (only soft-deleted events can still point at a venue being deleted; research R44). Index `ix_events_tenant_id_venue_id` (`tenant_id`, `venue_id`), plus the EF Core convention index `ix_events_venue_id` (`venue_id`) for the foreign key, used by the `ON DELETE SET NULL` lookup when a venue is deleted. Audited automatically as `venueId` (FR-223). |
 | `Venue` (`Venue?`) | Read-only navigation, loaded for responses (`Include`). Not mapped to the response directly; the mapper projects `{ Id, Name }`. |
 | `TicketTypes` (`IReadOnlyCollection<TicketType>`) | Backing-field collection, loaded only for changes (research R39). Never in a response. |
 | `TicketsOffered` (`long`, computed, not mapped) | Sum of `TicketTypes.Quantity` (valid only when loaded). |
@@ -219,3 +220,11 @@ types are added only to sample events that have not ended (`EndsAt > now`); an e
 gets its venue but no ticket types, because ended events are read-only (FR-219). A sample event
 that has not ended gets two or three EUR ticket types (`General admission`, `VIP`, and for festivals `Weekend pass`),
 whose total stays within that venue's capacity.
+
+Seeding never fails because of rows someone added or changed; it leaves them as they are:
+
+| Situation | What seeding does |
+|---|---|
+| The sample venue's organizer already has a venue with the sample's name, in any case (names are unique per organizer) | Skips that sample venue. Sample events meant for it get no venue, but still their ticket types. |
+| A sample event already offers more tickets than its sample venue holds | Gives that event no venue (the capacity rule, FR-210). Its sample ticket types are still added, as there is no venue limit. |
+| A sample ticket type no longer fits a changed sample event (another currency, a name already used ignoring case, the 50 limit, the venue's capacity) | Skips that ticket type: the aggregate's `DomainValidationException` or `DomainConflictException` is caught. The event's other sample ticket types are added. |

@@ -220,6 +220,42 @@ public sealed class EventVenueTests(ApiFactory factory) : IntegrationTestBase(fa
             .ShouldBe("End must be after the sales start of ticket type 'Early bird'.");
     }
 
+    [Fact]
+    public async Task Updating_an_event_leaves_its_ticket_types_untouched()
+    {
+        // Plan "Why the event version stays put" / research R39: EventRepository.Update marks only the root as
+        // modified, so an event update must not bump, restamp or audit the ticket types it loaded.
+        var first = await TestData.InsertVenueAsync(Factory.ConnectionString, name: "First Hall", capacity: 1000);
+        var second = await TestData.InsertVenueAsync(Factory.ConnectionString, name: "Second Hall", capacity: 1000);
+        var eventId = await TestData.InsertEventAsync(Factory.ConnectionString, startsAt: Start, venueId: first);
+        var seeded = Start.AddYears(-5);
+        var general = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId, name: "General admission", quantity: 300, createdAt: seeded);
+        var vip = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId, name: "VIP", quantity: 50, createdAt: seeded);
+        var before = new[]
+        {
+            await TestData.ReadTicketTypeStampAsync(Factory.ConnectionString, general),
+            await TestData.ReadTicketTypeStampAsync(Factory.ConnectionString, vip),
+        };
+
+        var retitled = await Client.PutAsJsonAsync($"/api/v1/events/{eventId}", UpdateBody(1, first, title: "Retitled"));
+        retitled.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var moved = await Client.PutAsJsonAsync($"/api/v1/events/{eventId}", UpdateBody(2, second, title: "Retitled"));
+        moved.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await ReadJsonAsync(moved))["data"]!["version"]!.GetValue<long>().ShouldBe(3);
+
+        var after = new[]
+        {
+            await TestData.ReadTicketTypeStampAsync(Factory.ConnectionString, general),
+            await TestData.ReadTicketTypeStampAsync(Factory.ConnectionString, vip),
+        };
+        after.ShouldBe(before);
+        after.ShouldAllBe(s => s!.Value.Version == 1 && s.Value.UpdatedBy == "seed");
+        (await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, general)).ShouldBeEmpty();
+        (await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, vip)).ShouldBeEmpty();
+        (await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, eventId)).Select(r => r.Action)
+            .ShouldBe(["event.updated", "event.updated"]);
+    }
+
     private static object EventBody(Guid? venueId) => new
     {
         title = "Spring Jazz Night",

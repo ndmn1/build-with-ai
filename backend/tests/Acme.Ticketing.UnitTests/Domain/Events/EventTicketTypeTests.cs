@@ -98,6 +98,20 @@ public sealed class EventTicketTypeTests
         owner.TicketTypes.Count.ShouldBe(50);
     }
 
+    // Rules are checked in order: the limit (#3) wins over the currency (#4).
+    [Fact]
+    public void A_51st_ticket_type_in_another_currency_gets_the_limit_error()
+    {
+        var owner = NewEvent();
+        for (var i = 1; i <= Event.MaxTicketTypes; i++)
+        {
+            Add(owner, name: $"Type {i}", quantity: 1);
+        }
+
+        ShouldFail(() => Add(owner, name: "In dollars", currency: "USD", quantity: 1), "eventId", "An event can have at most 50 ticket types.");
+        owner.TicketTypes.ShouldAllBe(t => t.Currency == "EUR");
+    }
+
     [Fact]
     public void Updating_one_of_50_ticket_types_is_allowed()
     {

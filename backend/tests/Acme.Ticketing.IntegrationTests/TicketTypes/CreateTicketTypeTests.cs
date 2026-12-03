@@ -1,6 +1,8 @@
 using System.Net;
 using System.Net.Http.Json;
 using Acme.Ticketing.IntegrationTests.Infrastructure;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Acme.Ticketing.IntegrationTests.TicketTypes;
 
@@ -243,6 +245,35 @@ public sealed class CreateTicketTypeTests(ApiFactory factory) : TicketTypeTestBa
 
         (await FieldErrorAsync(response, "eventId")).ShouldBe(EndedMessage);
         (await TestData.CountRowsAsync(Factory.ConnectionString, "ticket_types")).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Once_the_clock_passes_the_events_end_its_ticket_types_can_be_read_but_not_changed()
+    {
+        // US3-12 / FR-219 driven by the application's clock, not by inserting an event that has already ended.
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var clocked = new ApiFactory(new ApiFactoryOptions { ConfigureServices = s => s.AddSingleton<TimeProvider>(clock) });
+        using var client = clocked.CreateClient(TestTokens.For(DefaultUserId, ApiFactory.DefaultTenantId, [TestTokens.OrganizerAdmin], DefaultDisplayName));
+        await clocked.ResetDatabaseAsync();
+        var start = clock.GetUtcNow().AddMinutes(1);
+        var eventId = await TestData.InsertEventAsync(clocked.ConnectionString, startsAt: start, endsAt: start.AddMinutes(2));
+
+        var created = await client.PostAsJsonAsync(Route(eventId), Body());
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var id = (await ReadJsonAsync(created))["data"]!["id"]!.GetValue<Guid>();
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+
+        (await FieldErrorAsync(await client.PostAsJsonAsync(Route(eventId), Body(name: "VIP")), "eventId")).ShouldBe(EndedMessage);
+        (await FieldErrorAsync(await client.PutAsJsonAsync(Route(eventId, id), Body(quantity: 50, version: 1)), "eventId")).ShouldBe(EndedMessage);
+        (await FieldErrorAsync(await client.DeleteAsync(Route(eventId, id)), "eventId")).ShouldBe(EndedMessage);
+
+        (await client.GetAsync(Route(eventId, id))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        var list = await client.GetAsync(Route(eventId));
+        list.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await ReadJsonAsync(list))["data"]!.AsArray().Select(t => t!["id"]!.GetValue<Guid>()).ShouldBe([id]);
+        (await TestData.ReadTicketTypeAsync(clocked.ConnectionString, id)).ShouldBe((100, "25.00", 1L));
+        (await TestData.CountRowsAsync(clocked.ConnectionString, "ticket_types")).ShouldBe(1);
     }
 
     [Fact]

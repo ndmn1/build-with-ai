@@ -220,6 +220,7 @@ public sealed class AuditTrailTests(ApiFactory factory) : IntegrationTestBase(fa
     [Fact]
     public async Task Venue_create_update_and_delete_each_write_one_record()
     {
+        var before = DateTimeOffset.UtcNow.AddSeconds(-1);
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/venues") { Content = JsonContent.Create(VenueBody("Riverside Hall", 800, null)) };
         request.Headers.Add("X-Correlation-ID", "audit-venue-1");
         var created = await Ada.SendAsync(request);
@@ -234,6 +235,7 @@ public sealed class AuditTrailTests(ApiFactory factory) : IntegrationTestBase(fa
         var records = await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, id);
         records.Select(r => r.Action).ShouldBe(["venue.created", "venue.updated", "venue.deleted"]);
         records.ShouldAllBe(r => r.ItemType == "venue" && r.ActorId == "ada" && r.ActorName == "Ada Lovelace" && r.Outcome == "Succeeded");
+        ShouldHaveOccurredBetween(records, before, DateTimeOffset.UtcNow.AddSeconds(1));
         records[0].CorrelationId.ShouldBe("audit-venue-1");
         records[1].CorrelationId.ShouldBe(CorrelationIdOf(updated));
         records[2].CorrelationId.ShouldBe(CorrelationIdOf(deleted));
@@ -247,26 +249,34 @@ public sealed class AuditTrailTests(ApiFactory factory) : IntegrationTestBase(fa
     {
         var eventId = (await CreateAsync(Ada, "Spring Jazz Night"))["id"]!.GetValue<Guid>();
         var route = $"/api/v1/events/{eventId}/ticket-types";
+        var before = DateTimeOffset.UtcNow.AddSeconds(-1);
 
         var created = await Ada.PostAsJsonAsync(route, TicketTypeBody(25m, "EUR", 300, null));
         created.StatusCode.ShouldBe(HttpStatusCode.Created);
         var id = (await ReadJsonAsync(created))["data"]!["id"]!.GetValue<Guid>();
-        (await Ada.PutAsJsonAsync($"{route}/{id}", TicketTypeBody(30m, "EUR", 300, 1))).StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await Ada.PutAsJsonAsync($"{route}/{id}", TicketTypeBody(30m, "EUR", 300, 2))).StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await Ada.PutAsJsonAsync($"{route}/{id}", TicketTypeBody(3000m, "JPY", 250, 3))).StatusCode.ShouldBe(HttpStatusCode.OK);
+        var responses = new List<HttpResponseMessage> { created };
+        foreach (var (body, version) in new[] { (TicketTypeBody(30m, "EUR", 300, 1), 1), (TicketTypeBody(30m, "EUR", 300, 2), 2), (TicketTypeBody(3000m, "JPY", 250, 3), 3) })
+        {
+            var updated = await Ada.PutAsJsonAsync($"{route}/{id}", body);
+            updated.StatusCode.ShouldBe(HttpStatusCode.OK, $"update to version {version + 1}");
+            responses.Add(updated);
+        }
+
         var deleted = await Ada.DeleteAsync($"{route}/{id}");
         deleted.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        responses.Add(deleted);
 
         var records = await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, id);
         records.Select(r => r.Action).ShouldBe(
             ["ticket-type.created", "ticket-type.updated", "ticket-type.updated", "ticket-type.updated", "ticket-type.deleted"]);
-        records.ShouldAllBe(r => r.ItemType == "ticket-type" && r.ActorId == "ada");
+        records.ShouldAllBe(r => r.ItemType == "ticket-type" && r.ActorId == "ada" && r.ActorName == "Ada Lovelace" && r.Outcome == "Succeeded");
+        records.Select(r => r.CorrelationId).ShouldBe(responses.Select(CorrelationIdOf));
+        ShouldHaveOccurredBetween(records, before, DateTimeOffset.UtcNow.AddSeconds(1));
         records[1].Changes.ShouldBe([new AuditChangeRow("price", "25.00", "30.00")]);
         records[2].Changes.ShouldBeEmpty();
         records[3].Changes.ShouldBe(
             [new AuditChangeRow("price", "30.00", "3000"), new AuditChangeRow("currency", "EUR", "JPY"), new AuditChangeRow("quantity", "300", "250")],
             ignoreOrder: true);
-        records[4].CorrelationId.ShouldBe(CorrelationIdOf(deleted));
 
         // Ticket type changes leave the event untouched: its only record is its creation.
         (await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, eventId)).Select(r => r.Action).ShouldBe(["event.created"]);
@@ -329,6 +339,14 @@ public sealed class AuditTrailTests(ApiFactory factory) : IntegrationTestBase(fa
         (await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, eventId)).Select(r => r.Action).ShouldBe(["event.created", "event.deleted"]);
         (await TestData.ReadAuditRecordsAsync(Factory.ConnectionString, ticketType)).Select(r => r.Action).ShouldBe(["ticket-type.created"]);
         (await TestData.ReadTicketTypeAsync(Factory.ConnectionString, ticketType)).ShouldNotBeNull();
+    }
+
+    private static void ShouldHaveOccurredBetween(IEnumerable<AuditRow> records, DateTimeOffset from, DateTimeOffset to)
+    {
+        foreach (var record in records)
+        {
+            record.OccurredAt.ShouldBeInRange(from, to, record.Action);
+        }
     }
 
     private static object VenueBody(string name, int capacity, long? version) => new

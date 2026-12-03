@@ -187,6 +187,79 @@ public sealed class DevDataSeederTests(ApiFactory factory) : IntegrationTestBase
         (await TestData.ReadTicketsOfferedAsync(Factory.ConnectionString, DevDataSeeder.SeedEventIds[0])).ShouldBeGreaterThan(0);
     }
 
+    [Fact]
+    public async Task A_sample_venue_whose_name_the_organizer_already_uses_in_any_case_is_skipped()
+    {
+        // Names are unique per organizer, ignoring case: an existing "riverside HALL" counts as the sample.
+        var own = await TestData.InsertVenueAsync(Factory.ConnectionString, DevDataSeeder.DefaultOrganizerId, name: "riverside HALL", capacity: 10_000);
+
+        // The default organizer's own "Harbour Pavilion" does not block the second organizer's sample of that name.
+        await TestData.InsertVenueAsync(Factory.ConnectionString, DevDataSeeder.DefaultOrganizerId, name: "Harbour Pavilion");
+
+        await SeedAsync(Factory);
+
+        (await TestData.ReadVenueAsync(Factory.ConnectionString, DevDataSeeder.RiversideHallId)).ShouldBeNull();
+        (await TestData.ReadVenueAsync(Factory.ConnectionString, own)).ShouldBe((10_000, 1L, "riverside HALL"));
+        (await TestData.ReadVenueAsync(Factory.ConnectionString, DevDataSeeder.HarbourPavilionId)).ShouldNotBeNull();
+
+        // Sample event 2 belongs at Riverside Hall, which was not seeded: it gets no venue, but still its ticket types.
+        var atRiverside = DevDataSeeder.SeedEventIds[1];
+        (await TestData.ReadEventVenueIdAsync(Factory.ConnectionString, atRiverside)).ShouldBeNull();
+        (await TestData.ReadTicketsOfferedAsync(Factory.ConnectionString, atRiverside)).ShouldBe(700);
+        (await TestData.ReadEventVenueIdAsync(Factory.ConnectionString, DevDataSeeder.SeedEventIds[0])).ShouldBe(DevDataSeeder.BlueNoteClubId);
+        (await SeedAsync(Factory)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task A_sample_event_offering_more_tickets_than_its_sample_venue_holds_gets_no_venue()
+    {
+        // Sample event 1 belongs at Blue Note Club (150); this one already offers 500.
+        var sampleId = DevDataSeeder.SeedEventIds[0];
+        await TestData.InsertEventAsync(Factory.ConnectionString, DevDataSeeder.DefaultOrganizerId, title: "Spring Jazz Night", startsAt: DateTimeOffset.UtcNow.AddDays(14), id: sampleId);
+        await TestData.InsertTicketTypeAsync(Factory.ConnectionString, sampleId, DevDataSeeder.DefaultOrganizerId, name: "Balcony", quantity: 500);
+
+        await SeedAsync(Factory);
+
+        (await TestData.ReadEventVenueIdAsync(Factory.ConnectionString, sampleId)).ShouldBeNull();
+        (await TestData.ReadEventAsync(Factory.ConnectionString, sampleId))!.Version.ShouldBe(1);
+
+        // Without a venue there is no capacity limit, so the sample ticket types (100 + 30) are still added.
+        (await TestData.ReadTicketsOfferedAsync(Factory.ConnectionString, sampleId)).ShouldBe(630);
+    }
+
+    [Fact]
+    public async Task A_sample_ticket_type_that_no_longer_fits_a_changed_sample_event_is_skipped_and_seeding_does_not_fail()
+    {
+        // Sample event 1 now sells in USD: the EUR samples break the one-currency rule (DomainValidationException).
+        var inUsd = DevDataSeeder.SeedEventIds[0];
+        await TestData.InsertEventAsync(Factory.ConnectionString, DevDataSeeder.DefaultOrganizerId, title: "Spring Jazz Night", startsAt: DateTimeOffset.UtcNow.AddDays(14), id: inUsd);
+        var usd = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, inUsd, DevDataSeeder.DefaultOrganizerId, name: "Standing", price: 20.00m, currency: "USD", quantity: 10);
+
+        // Sample event 3 already has a "vip" ticket type: the sample "VIP" clashes by name (DomainConflictException).
+        var withVip = DevDataSeeder.SeedEventIds[2];
+        await TestData.InsertEventAsync(Factory.ConnectionString, DevDataSeeder.DefaultOrganizerId, title: "Chamber Music Matinee", startsAt: DateTimeOffset.UtcNow.AddDays(28), id: withVip);
+        var vip = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, withVip, DevDataSeeder.DefaultOrganizerId, name: "vip", quantity: 5);
+
+        var inserted = await SeedAsync(Factory);
+
+        inserted.ShouldBe(DevDataSeeder.SeedEventIds.Count - 2);
+        var inUsdTicketTypes = await TicketTypeIdsAsync(inUsd);
+        inUsdTicketTypes.ShouldBe([usd]);
+        (await TestData.ReadEventVenueIdAsync(Factory.ConnectionString, inUsd)).ShouldBe(DevDataSeeder.BlueNoteClubId);
+
+        var withVipTicketTypes = await TicketTypeIdsAsync(withVip);
+        withVipTicketTypes.ShouldBe([vip, DevDataSeeder.SeedTicketTypeId(withVip, 0)], ignoreOrder: true);
+        (await TestData.ReadTicketTypeAsync(Factory.ConnectionString, vip))!.Value.Quantity.ShouldBe(5);
+
+        // The other sample events are seeded as usual, and a second run still adds nothing.
+        (await TestData.ReadTicketsOfferedAsync(Factory.ConnectionString, DevDataSeeder.SeedEventIds[1])).ShouldBe(700);
+        (await SeedAsync(Factory)).ShouldBe(0);
+        (await TicketTypeIdsAsync(withVip)).Count.ShouldBe(2);
+    }
+
+    private async Task<List<Guid>> TicketTypeIdsAsync(Guid eventId) =>
+        await QueryAsync(Factory.ConnectionString, "SELECT id FROM ticket_types WHERE event_id = @id ORDER BY id", r => r.GetGuid(0), ("id", eventId));
+
     private async Task<List<(Guid Id, long Version, Guid? VenueId)>> EventVersionsAsync() =>
         await QueryAsync(
             Factory.ConnectionString,

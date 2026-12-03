@@ -224,6 +224,10 @@ public sealed class MigrationTests(ApiFactory factory) : IntegrationTestBase(fac
         indexes.ShouldContain(i => i.Name == "ix_ticket_types_event_id_price_id" && i.Definition.Contains("(event_id, price, id)", StringComparison.Ordinal));
         indexes.ShouldContain(i => i.Name == "ix_events_tenant_id_venue_id" && i.Definition.Contains("(tenant_id, venue_id)", StringComparison.Ordinal));
 
+        // EF Core's indexes on the foreign keys whose columns no other index leads with.
+        indexes.ShouldContain(i => i.Name == "ix_events_venue_id" && i.Definition.Contains("(venue_id)", StringComparison.Ordinal));
+        indexes.ShouldContain(i => i.Name == "ix_ticket_types_tenant_id" && i.Definition.Contains("(tenant_id)", StringComparison.Ordinal));
+
         var columns = await QueryAsync(connection,
             """
             SELECT table_name || '.' || column_name, data_type, is_nullable, coalesce(character_maximum_length, 0), is_generated

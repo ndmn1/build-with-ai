@@ -103,6 +103,21 @@ public sealed class ListVenuesTests(ApiFactory factory) : IntegrationTestBase(fa
         Names(data).ShouldBe(expected);
     }
 
+    [Theory]
+    [InlineData("createdAt", new[] { "Same time A", "Same time B", "Later" })]
+    [InlineData("-createdAt", new[] { "Later", "Same time A", "Same time B" })]
+    public async Task Sorting_by_created_time_breaks_ties_by_id_ascending_in_both_directions(string sort, string[] expected)
+    {
+        // Inserted in reverse ID order, so the result order comes from the tie-break, not from insertion (FR-205).
+        await TestData.InsertVenueAsync(Factory.ConnectionString, name: "Same time B", createdAt: BaseCreated, id: Id2);
+        await TestData.InsertVenueAsync(Factory.ConnectionString, name: "Same time A", createdAt: BaseCreated, id: Id1);
+        await TestData.InsertVenueAsync(Factory.ConnectionString, name: "Later", createdAt: BaseCreated.AddMinutes(1), id: Id3);
+
+        var (data, _) = await ListAsync($"/api/v1/venues?sort={sort}");
+
+        Names(data).ShouldBe(expected);
+    }
+
     [Fact]
     public async Task A_page_beyond_the_last_is_empty_with_correct_meta()
     {

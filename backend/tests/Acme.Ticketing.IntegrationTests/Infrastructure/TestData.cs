@@ -371,6 +371,19 @@ public static class TestData
         return await reader.ReadAsync() ? (reader.GetInt32(0), reader.GetString(1), reader.GetInt64(2)) : null;
     }
 
+    /// <summary>A ticket type's version and last-change stamp, or null when the row doesn't exist.</summary>
+    public static async Task<(long Version, DateTimeOffset UpdatedAt, string UpdatedBy)?> ReadTicketTypeStampAsync(string connectionString, Guid id)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT version, updated_at, updated_by FROM ticket_types WHERE id = @id", connection);
+        command.Parameters.AddWithValue("id", id);
+        await using var reader = await command.ExecuteReaderAsync();
+        return await reader.ReadAsync()
+            ? (reader.GetInt64(0), reader.GetFieldValue<DateTimeOffset>(1), reader.GetString(2))
+            : null;
+    }
+
     public static async Task<long> CountRowsAsync(string connectionString, string table)
     {
         if (table is not ("venues" or "ticket_types" or "events" or "audit_records"))

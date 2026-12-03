@@ -32,9 +32,9 @@ and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
 | `dotnet restore --locked-mode` | Pass (lock files regenerated on purpose for `NodaTime` 3.3.7, Infrastructure only) |
 | `dotnet format --verify-no-changes` | Pass (no changes) |
 | `dotnet build -c Release` | Pass, 0 warnings, 0 errors |
-| Unit tests | 356 passed |
+| Unit tests | 357 passed |
 | Architecture tests | 8 passed (new: NodaTime only in Infrastructure) |
-| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 640 passed |
+| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 647 passed |
 | Line coverage, Domain + Application (gate 80 %) | **97.2 %** (Application 98.7 %, Domain 95.0 %), branch 98.3 % |
 | SC-203 capacity under concurrency (`CapacityConcurrencyTests`, 50 repetitions per scenario) | Parallel creates over capacity, create vs. capacity decrease, venue move vs. quantity increase: 0 events above capacity; every refusal was the 400 capacity error of its own operation (never 409 or 500) |
 | SC-206 performance, 1 000 venues and 200 events × 50 ticket types, 200 requests each | venue list p95 **33.6 ms**, venue get p95 **17.8 ms**, ticket type list p95 **35.9 ms**, ticket type get p95 **21.3 ms** (target < 1 s) |
@@ -235,11 +235,11 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
-| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 356 tests (003: venue, ticket type, aggregate, reference data and service tests) |
+| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 357 tests (003: venue, ticket type, aggregate, reference data and service tests) |
 | TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 97.2 % locally (003; Domain 95.0 %, Application 98.7 %); 002 CI coverage gate passed (`3252496`, run 46494457777); negative check |
-| TST-03 Integration tests | Pass | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn with triggers off for the reset session only, `ApiFactory` trusting `TestTokens`) | 640 tests, including `AuthenticationTests` (25), `TenantIsolationTests` (17), `RolePermissionTests` (75), the audit tests (47), `RateLimitingTests` (7), `CorsTests` (6), `StartupValidationTests` (53); 003: venues (63), ticket types (72 incl. `CapacityConcurrencyTests`), `EventVenueTests` (14), `UnitOfWorkTests` (8), `TimeZoneCatalogTests` (11) |
+| TST-03 Integration tests | Pass | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn with triggers off for the reset session only, `ApiFactory` trusting `TestTokens`) | 647 tests, including `AuthenticationTests` (25), `TenantIsolationTests` (17), `RolePermissionTests` (75), the audit tests (47), `RateLimitingTests` (7), `CorsTests` (6), `StartupValidationTests` (53); 003: venues (65), ticket types (73 incl. `CapacityConcurrencyTests`), `EventVenueTests` (15), `DevDataSeederTests` (13), `UnitOfWorkTests` (8), `TimeZoneCatalogTests` (11) |
 | TST-04 Authorization tests | Pass | `tests/Acme.Ticketing.IntegrationTests/Security/AuthorizationMatrixTests.cs` | 49 tests (003 adds the 10 venue and ticket type operations): every endpoint is public on purpose or bound to exactly one permission policy and listed; every protected operation → 401 without a token, 403 without the permission, 404 for another organizer's item |
-| TST-05 Architecture tests | Pass | `tests/Acme.Ticketing.ArchitectureTests` (ArchUnitNET, `Program.cs` rule) | 7 tests; negative check |
+| TST-05 Architecture tests | Pass | `tests/Acme.Ticketing.ArchitectureTests` (ArchUnitNET, `Program.cs` rule) | 8 tests (003: NodaTime only in Infrastructure, `LayerDependencyTests`); negative check |
 
 ### Delivery and operations
 
