@@ -269,7 +269,7 @@ Four Clean Architecture projects `src/Acme.Ticketing.{Domain,Application,Infrast
 - [X] T119 [P] Update `README.md`: the `attendee` role and the three permissions in the role table, the new routes, the `Orders`, `Idempotency`, `Payments` and `RateLimiting:Purchase` settings, the sandbox test tokens and how to set `Payments__ApiKey` with user secrets; add a `Payments__ApiKey=` placeholder with a comment to `.env.example` (`DEL-01`, `CB-05`)
 - [X] T120 Update `docs/compliance-report.md`: `API-10` and `INT-03` → Pass with implementing files and covering tests; the 422 shape of `API-06`; feature 004 evidence for the items in plan.md "Checklist items exercised by this feature"; test counts and coverage; a "Verification results (feature 004)" section with the SC-301 and SC-308 results (`OPS-04`)
 - [X] T121 Run quickstart.md §9: `dotnet restore --locked-mode`, `dotnet format --verify-no-changes`, `dotnet build -c Release` (0 warnings), `dotnet test` with coverage (CI filter) and the coverage report (Domain + Application ≥ 80 %), `PurchaseConcurrencyTests`, `HttpPaymentGatewayTests`, `has-pending-model-changes` clean, and `--filter "Category=Performance"`; record the results in `docs/compliance-report.md` and fix anything that fails
-- [ ] T122 Run quickstart.md §1–§8 by hand against a local Development instance with the simulated provider, confirm SC-309 (a ticket in 2 requests, 1 for a free order), and record the outcome in `docs/compliance-report.md`
+- [X] T122 Run quickstart.md §1–§8 by hand against a local Development instance with the simulated provider, confirm SC-309 (a ticket in 2 requests, 1 for a free order), and record the outcome in `docs/compliance-report.md`
 
 ---
 

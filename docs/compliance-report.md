@@ -58,8 +58,22 @@ run, before `max_connections` was raised); that is a reading, not a reproduced r
 `OrderAuditCompletenessTests`, which has its own factory and clock (no shared state with the concurrency tests) and asserts the
 status of every step, so a future failure names the request that went wrong. The old `Sc_307` passed in both full runs of this implement pass.
 
-Not done in this run: the by-hand quickstart walkthrough (T122) against a local Development instance. Every quickstart
-flow is covered by an automated integration test above, including a ticket in two requests (place, pay) and in one for a free order.
+By-hand quickstart walkthrough (T122, 2026-12-04): the service ran in Development (PostgreSQL from `docker compose`, the
+simulated provider, tokens from `dotnet user-jwts`) and quickstart §1–§8 was driven over HTTP by a script, 66 checks in all.
+- Passed: §1 sample orders in every status (45), unchanged after a restart; §2 a ticket in 2 requests, and in 1 request for a free
+  order (SC-309); §3 order rules, availability, cancel, and hold expiry (with `Orders__HoldMinutes=1`: `expired`, no longer counted
+  as held, paying it is a 400); §4 replay, 422, simultaneous 409, per-caller keys, a stored refusal replayed, one charge for a
+  repeated pay; §5 every sandbox token including the 5-decline limit and slow then resolved by lookup with one charge; §6 views and
+  isolation; §7 refunds (stored replay, already refunded, one refund in a race), sold-ticket rules, event delete 409, audit
+  (`order.expired` by `system` with amount and currency); §8 the 11th place is 429 with `Retry-After` and the same key is
+  processed normally later.
+- Not checked: nothing from §1–§8 was skipped. The "past event" and "sales ended" rows are covered by a ticket type with an ended
+  sales period (400 not on sale); an event that has already ended can't be created through the API, so that row stays an
+  integration test (`PlaceOrderTests`, ended event inserted directly).
+- No card data (SC-304): the `payments` table holds only reference, key, amount, currency, outcome, decline reason and times;
+  the service log has 0 lines with a sandbox token or the buyer email.
+- Two checks in the first script run compared the wrong text (the 400 says "can't be paid because it is expired", and audit
+  records name the actor under `actor.id`); the behaviour was correct and both were re-checked by hand.
 
 ## Verification results (feature 003)
 
