@@ -34,7 +34,7 @@ and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
 | `dotnet restore --locked-mode` | Pass (no package or lock file changed; the migration is additive) |
 | `dotnet format --verify-no-changes` | Pass (no changes) |
 | `dotnet build -c Release` | Pass, 0 warnings, 0 errors |
-| Unit tests | 527 passed |
+| Unit tests | 528 passed |
 | Architecture tests | 10 passed (new: Application's `Jobs` namespace does not reference `Microsoft.Extensions.Hosting`, and hosted services exist only in Infrastructure) |
 | Integration tests (PostgreSQL in Testcontainers, `Category!=Performance`) | 1028 passed |
 | Line coverage, Domain + Application (gate 80 %) | **95.5 %** (Application 96.2 %, Domain 94.4 %), branch 87.5 % |
@@ -344,7 +344,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
-| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 357 tests (003: venue, ticket type, aggregate, reference data and service tests); 005: 527 tests (jobs, settlement, backoff, options) |
+| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 357 tests (003: venue, ticket type, aggregate, reference data and service tests); 005: 528 tests (jobs, settlement, backoff, options) |
 | TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 97.2 % locally (003; Domain 95.0 %, Application 98.7 %); 002 CI coverage gate passed (`3252496`, run 46494457777); negative check; 005: 95.5 % locally (Domain 94.4 %, Application 96.2 %) |
 | TST-03 Integration tests | Pass | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn with triggers off for the reset session only, `ApiFactory` trusting `TestTokens`) | 647 tests, including `AuthenticationTests` (25), `TenantIsolationTests` (17), `RolePermissionTests` (75), the audit tests (47), `RateLimitingTests` (7), `CorsTests` (6), `StartupValidationTests` (53); 003: venues (65), ticket types (73 incl. `CapacityConcurrencyTests`), `EventVenueTests` (15), `DevDataSeederTests` (13), `UnitOfWorkTests` (8), `TimeZoneCatalogTests` (11); 005: 1028 tests, 85 more in `Jobs/` against PostgreSQL with a fake clock, real loops and real waits |
 | TST-04 Authorization tests | Pass | `tests/Acme.Ticketing.IntegrationTests/Security/AuthorizationMatrixTests.cs` | 49 tests (003 adds the 10 venue and ticket type operations): every endpoint is public on purpose or bound to exactly one permission policy and listed; every protected operation → 401 without a token, 403 without the permission, 404 for another organizer's item |

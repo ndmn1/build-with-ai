@@ -132,10 +132,11 @@ public sealed class JobLeaseStoreTests(ApiFactory factory) : IntegrationTestBase
         await AcquireAsync("copy-a");
         await ReleaseAsync("copy-a", JobRunOutcome.Aborted, TimeSpan.Zero);
         (await ReadAsync("last_result")).ShouldBe("aborted");
-        (await ReadAsync("consecutive_failures")).ShouldBe("0");
+        (await ReadAsync("consecutive_failures")).ShouldBe("2");
 
         await AcquireAsync("copy-a");
         await ReleaseAsync("copy-a", JobRunOutcome.Failed, TimeSpan.Zero);
+        (await ReadAsync("consecutive_failures")).ShouldBe("3");
         await AcquireAsync("copy-a");
         await ReleaseAsync("copy-a", JobRunOutcome.Success, TimeSpan.FromSeconds(90));
         (await ReadAsync("last_result")).ShouldBe("success");

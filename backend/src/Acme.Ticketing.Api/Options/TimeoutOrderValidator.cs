@@ -1,3 +1,4 @@
+using System.Globalization;
 using Acme.Ticketing.Application.Jobs;
 using Acme.Ticketing.Application.Orders;
 using Microsoft.Extensions.Options;
@@ -20,11 +21,23 @@ public sealed class TimeoutOrderValidator(
 {
     public const int DefaultPaymentsTimeoutSeconds = 10;
 
+    /// <summary>
+    /// Reads <c>Payments:TimeoutSeconds</c> without throwing: a value that is not a whole number falls back to the default
+    /// here, because <c>PaymentsOptionsValidator</c> reports it with the key and the range.
+    /// </summary>
+    public static int ReadPaymentsTimeout(IConfiguration configuration)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        return int.TryParse(configuration["Payments:TimeoutSeconds"], NumberStyles.Integer, CultureInfo.InvariantCulture, out var seconds)
+            ? seconds
+            : DefaultPaymentsTimeoutSeconds;
+    }
+
     public ValidateOptionsResult Validate(string? name, IdempotencyOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
         var requestTimeout = requestLimits.Value.TimeoutSeconds;
-        var paymentsTimeout = configuration.GetValue("Payments:TimeoutSeconds", DefaultPaymentsTimeoutSeconds);
+        var paymentsTimeout = ReadPaymentsTimeout(configuration);
         var failures = new List<string>();
 
         if (paymentsTimeout >= requestTimeout)
@@ -58,7 +71,7 @@ public sealed class JobsLeaseValidator(IConfiguration configuration) : IValidate
     public ValidateOptionsResult Validate(string? name, JobsOptions options)
     {
         ArgumentNullException.ThrowIfNull(options);
-        var paymentsTimeout = configuration.GetValue("Payments:TimeoutSeconds", TimeoutOrderValidator.DefaultPaymentsTimeoutSeconds);
+        var paymentsTimeout = TimeoutOrderValidator.ReadPaymentsTimeout(configuration);
         var minimum = (2 * paymentsTimeout) + 10;
         return options.LeaseSeconds > minimum
             ? ValidateOptionsResult.Success

@@ -302,6 +302,7 @@ public sealed partial class DevDataSeeder(
             .ToListAsync(cancellationToken);
 
         var added = 0;
+        var committed = new Dictionary<Guid, int>();
         foreach (var sampleEvent in events)
         {
             var type = sampleEvent.TicketTypes.OrderBy(t => t.Price).ThenBy(t => t.Name, StringComparer.Ordinal).LastOrDefault(t => t.Price > 0);
@@ -313,9 +314,17 @@ public sealed partial class DevDataSeeder(
                 })
                 {
                     var key = $"seed-{sampleEvent.Id:N}-{status}";
+                    // Seeded orders skip the capacity check, so keep what they hold within the ticket type's quantity.
+                    var holds = status is "awaiting" or "paid" ? 2 : 0;
+                    if (committed.GetValueOrDefault(type.Id) + holds > type.Quantity)
+                    {
+                        continue;
+                    }
+
                     if (!existingKeys.Contains($"{attendee}|{key}") && TryBuildSampleOrder(sampleEvent, type, attendee, key, status, now, codes) is { } order)
                     {
                         dbContext.Add(order);
+                        committed[type.Id] = committed.GetValueOrDefault(type.Id) + holds;
                         added++;
                     }
                 }
@@ -323,7 +332,7 @@ public sealed partial class DevDataSeeder(
 
             var free = sampleEvent.TicketTypes.FirstOrDefault(t => t.Price == 0);
             var freeKey = $"seed-{sampleEvent.Id:N}-free";
-            if (free is not null && !existingKeys.Contains($"{FirstAttendee}|{freeKey}")
+            if (free is not null && free.Quantity >= 2 && !existingKeys.Contains($"{FirstAttendee}|{freeKey}")
                 && TryBuildSampleOrder(sampleEvent, free, FirstAttendee, freeKey, "paid", now, codes) is { } freeOrder)
             {
                 dbContext.Add(freeOrder);

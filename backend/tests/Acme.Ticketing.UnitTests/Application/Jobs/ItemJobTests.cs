@@ -167,6 +167,18 @@ public sealed class ItemJobTests
         await _failures.DidNotReceiveWithAnyArgs().RecordFailureAsync(default!, default, default, default!, default);
     }
 
+    [Fact]
+    public async Task A_cancellation_from_the_host_stopping_token_is_aborted_even_if_the_run_token_is_not_cancelled_yet()
+    {
+        _job.Add(new TaskCanceledException());
+
+        var result = await _job.RunAsync(_run, CancellationToken.None);
+
+        result.Aborted.ShouldBeTrue();
+        result.Failed.ShouldBe(0);
+        await _failures.DidNotReceiveWithAnyArgs().RecordFailureAsync(default!, default, default, default!, default);
+    }
+
     [Theory]
     [InlineData(1, false)]
     [InlineData(4, false)]

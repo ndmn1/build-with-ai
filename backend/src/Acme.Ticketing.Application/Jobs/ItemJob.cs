@@ -49,8 +49,11 @@ public abstract class ItemJob(
             {
                 result = await scopes.RunAsync(item.TenantId, run.CorrelationId, scope => HandleAsync(scope, item, run, cancellationToken));
             }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
+                // A cancellation is never an item failure. The settlement calls run on the host's stopping token, which
+                // fires before this run's own token, so the run's token may not be cancelled yet: an item cut off by a
+                // shutdown must not get a failure row and a backoff.
                 aborted = true;
                 break;
             }

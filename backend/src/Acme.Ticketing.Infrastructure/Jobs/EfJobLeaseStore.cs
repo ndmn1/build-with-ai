@@ -84,6 +84,7 @@ public sealed class EfJobLeaseStore(TicketingDbContext dbContext, IOptions<JobsO
             _ => JobLease.Aborted,
         };
         var failed = result == JobRunOutcome.Failed;
+        var succeeded = result == JobRunOutcome.Success;
         var nextDue = nextDueIn.TotalSeconds;
         var actor = CurrentUser.SystemUserId;
         await dbContext.Database.ExecuteSqlAsync(
@@ -91,7 +92,7 @@ public sealed class EfJobLeaseStore(TicketingDbContext dbContext, IOptions<JobsO
             UPDATE job_leases
             SET holder_id = NULL, lease_expires_at = now(), last_finished_at = now(), last_result = {text},
                 next_due_at = now() + ({nextDue} * interval '1 second'),
-                consecutive_failures = CASE WHEN {failed} THEN consecutive_failures + 1 ELSE 0 END,
+                consecutive_failures = CASE WHEN {failed} THEN consecutive_failures + 1 WHEN {succeeded} THEN 0 ELSE consecutive_failures END,
                 version = version + 1, updated_at = now(), updated_by = {actor}
             WHERE name = {name} AND holder_id = {holderId}
             """,
