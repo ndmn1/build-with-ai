@@ -24,6 +24,14 @@ public abstract class OrderServiceTestBase
         Stopping.Token.Returns(new CancellationTokenSource().Token);
         var counter = 0;
         Codes.NewCode().Returns(_ => $"CODE{Interlocked.Increment(ref counter):D22}");
+        Settlement = new OrderSettlement(
+            Orders,
+            new PassThroughUnitOfWork(UnitOfWork),
+            Codes,
+            Gateway,
+            Stopping,
+            Options.Create(new OrdersOptions()),
+            Clock);
         Service = new OrderService(
             Orders,
             Events,
@@ -32,6 +40,7 @@ public abstract class OrderServiceTestBase
             User,
             Codes,
             Gateway,
+            Settlement,
             Stopping,
             Options.Create(new OrdersOptions()),
             Options.Create(new IdempotencyOptions()),
@@ -57,6 +66,8 @@ public abstract class OrderServiceTestBase
     protected FakeTimeProvider Clock { get; }
 
     protected OrderService Service { get; }
+
+    protected OrderSettlement Settlement { get; }
 
     protected static CancellationToken Token { get; } = new CancellationTokenSource().Token;
 

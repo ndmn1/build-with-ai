@@ -98,6 +98,9 @@ public class ApiFactory : WebApplicationFactory<Program>
 
                 // The slow sandbox token really delays in Development; ordinary tests only need it to fail the call.
                 ["Payments:SimulatedSlowDelayMilliseconds"] = "0",
+
+                // Ordinary tests never see a background run; job tests turn the jobs on with their own settings (R81).
+                ["Jobs:Enabled"] = "false",
             };
             if (AllowsLocalKeys)
             {

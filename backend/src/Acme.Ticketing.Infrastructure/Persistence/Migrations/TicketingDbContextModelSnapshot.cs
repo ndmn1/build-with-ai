@@ -357,6 +357,10 @@ namespace Acme.Ticketing.Infrastructure.Persistence.Migrations
                         .HasDatabaseName("ix_orders_event_id_active")
                         .HasFilter("status IN ('awaiting_payment', 'paid')");
 
+                    b.HasIndex("HoldExpiresAt", "Id")
+                        .HasDatabaseName("ix_orders_hold_expires_at_awaiting")
+                        .HasFilter("status = 'awaiting_payment' AND is_deleted = false");
+
                     b.HasIndex("TenantId", "BuyerEmailNormalized")
                         .HasDatabaseName("ix_orders_tenant_id_buyer_email_normalized");
 
@@ -575,6 +579,10 @@ namespace Acme.Ticketing.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("TenantId")
                         .HasDatabaseName("ix_payments_tenant_id");
+
+                    b.HasIndex("AttemptedAt", "Id")
+                        .HasDatabaseName("ix_payments_in_flight")
+                        .HasFilter("outcome IN ('pending', 'unknown')");
 
                     b.HasIndex("OrderId", "Kind", "RequestKey")
                         .IsUnique()
@@ -1040,6 +1048,164 @@ namespace Acme.Ticketing.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Acme.Ticketing.Infrastructure.Jobs.JobItemFailure", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("ConsecutiveFailures")
+                        .HasColumnType("integer")
+                        .HasColumnName("consecutive_failures");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<Guid>("ItemId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("item_id");
+
+                    b.Property<string>("JobName")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("job_name");
+
+                    b.Property<string>("LastError")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("last_error");
+
+                    b.Property<DateTimeOffset>("LastFailedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_failed_at");
+
+                    b.Property<DateTimeOffset>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_job_item_failures");
+
+                    b.HasIndex("TenantId", "JobName", "ItemId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_job_item_failures_tenant_id_job_name_item_id");
+
+                    b.ToTable("job_item_failures", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_job_item_failures_consecutive_failures_range", "consecutive_failures >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Acme.Ticketing.Infrastructure.Jobs.JobLease", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("ConsecutiveFailures")
+                        .HasColumnType("integer")
+                        .HasColumnName("consecutive_failures");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("created_by");
+
+                    b.Property<string>("HolderId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("holder_id");
+
+                    b.Property<DateTimeOffset?>("LastFinishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_finished_at");
+
+                    b.Property<string>("LastResult")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("last_result");
+
+                    b.Property<DateTimeOffset?>("LastStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_started_at");
+
+                    b.Property<DateTimeOffset>("LeaseExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("lease_expires_at");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("name");
+
+                    b.Property<DateTimeOffset>("NextDueAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_due_at");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("updated_by");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_job_leases");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasDatabaseName("ux_job_leases_name");
+
+                    b.ToTable("job_leases", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_job_leases_consecutive_failures_range", "consecutive_failures >= 0");
+
+                            t.HasCheckConstraint("ck_job_leases_last_result_values", "last_result IS NULL OR last_result IN ('success', 'failed', 'aborted')");
+                        });
+                });
+
             modelBuilder.Entity("Acme.Ticketing.Domain.Audit.AuditRecord", b =>
                 {
                     b.HasOne("Acme.Ticketing.Domain.Organizers.Organizer", null)
@@ -1191,6 +1357,16 @@ namespace Acme.Ticketing.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_idempotency_records_organizers_tenant_id");
+                });
+
+            modelBuilder.Entity("Acme.Ticketing.Infrastructure.Jobs.JobItemFailure", b =>
+                {
+                    b.HasOne("Acme.Ticketing.Domain.Organizers.Organizer", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_job_item_failures_organizers_tenant_id");
                 });
 
             modelBuilder.Entity("Acme.Ticketing.Domain.Events.Event", b =>

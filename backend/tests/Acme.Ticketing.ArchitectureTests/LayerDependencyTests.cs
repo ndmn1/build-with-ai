@@ -108,6 +108,25 @@ public sealed class LayerDependencyTests
             .ShouldContain(n => n.StartsWith("Microsoft.Extensions.Http.Resilience", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Jobs are plain application code: the hosting loop (BackgroundService) and its lease handling live in Infrastructure
+    /// behind the job ports (feature 005 research R68, R81).
+    /// </summary>
+    [Fact]
+    public void Jobs_in_application_do_not_reference_hosting_and_hosted_services_exist_only_in_infrastructure()
+    {
+        var hosting = @"^Microsoft\.Extensions\.Hosting(\..*)?$";
+        var jobs = Types().That().ResideInNamespaceMatching(@"^Acme\.Ticketing\.Application\.Jobs(\..*)?$");
+        AssertNoViolations(jobs.Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(hosting));
+
+        foreach (var assembly in new[] { DomainAssembly, ApplicationAssembly })
+        {
+            assembly.GetTypes().ShouldNotContain(t => typeof(Microsoft.Extensions.Hosting.IHostedService).IsAssignableFrom(t));
+        }
+
+        InfrastructureAssembly.GetTypes().ShouldContain(t => typeof(Microsoft.Extensions.Hosting.IHostedService).IsAssignableFrom(t) && !t.IsAbstract);
+    }
+
     [Fact]
     public void Api_reaches_infrastructure_only_from_program()
     {

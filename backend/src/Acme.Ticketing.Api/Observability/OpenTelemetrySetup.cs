@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Acme.Ticketing.Api.Options;
+using Acme.Ticketing.Application.Jobs;
 using Microsoft.Extensions.Options;
 using OpenTelemetry;
 using OpenTelemetry.Exporter;
@@ -38,6 +39,7 @@ public static class OpenTelemetrySetup
             .WithMetrics(metrics => metrics
                 .AddAspNetCoreInstrumentation()
                 .AddRuntimeInstrumentation()
+                .AddMeter(JobTelemetry.MeterName)
                 .AddReader(sp => CreateMetricReader(sp.GetRequiredService<IOptions<OpenTelemetryOptions>>().Value)));
 
         return services;

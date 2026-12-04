@@ -7,6 +7,7 @@ using Acme.Ticketing.Domain.Organizers;
 using Acme.Ticketing.Domain.TicketTypes;
 using Acme.Ticketing.Domain.Venues;
 using Acme.Ticketing.Infrastructure.Idempotency;
+using Acme.Ticketing.Infrastructure.Jobs;
 using Microsoft.EntityFrameworkCore;
 
 namespace Acme.Ticketing.Infrastructure.Persistence;
@@ -47,6 +48,12 @@ public sealed class TicketingDbContext(DbContextOptions<TicketingDbContext> opti
 
     /// <summary>The current tenant's claimed idempotency keys (research R57).</summary>
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
+
+    /// <summary>The lease and schedule row of each background job (research R69). Global, not tenant-owned.</summary>
+    public DbSet<JobLease> JobLeases => Set<JobLease>();
+
+    /// <summary>Items that failed on their last visit by a job, of the current tenant (research R72).</summary>
+    public DbSet<JobItemFailure> JobItemFailures => Set<JobItemFailure>();
 
     /// <summary>Read per query by the tenant filter, so each context instance uses its own tenant.</summary>
     private Guid CurrentTenantId => tenantContext.TenantId;

@@ -2,6 +2,7 @@ using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Audit;
 using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Application.Identity;
+using Acme.Ticketing.Application.Jobs;
 using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.TicketTypes;
 using Acme.Ticketing.Application.Venues;
@@ -27,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<IVenueService, VenueService>();
         services.AddScoped<ITicketTypeService, TicketTypeService>();
         services.AddScoped<IAuditRecordService, AuditRecordService>();
+        services.AddScoped<IOrderSettlement, OrderSettlement>();
         services.AddScoped<IOrderService, OrderService>();
         services.AddScoped<IOrderAdminService, OrderAdminService>();
 
@@ -35,6 +37,15 @@ public static class DependencyInjection
         services.AddSingleton<IValidateOptions<OrdersOptions>, OrdersOptionsValidator>();
         services.AddOptions<IdempotencyOptions>().BindConfiguration(IdempotencyOptions.SectionName).ValidateOnStart();
         services.AddSingleton<IValidateOptions<IdempotencyOptions>, IdempotencyOptionsValidator>();
+
+        // Background jobs (feature 005): typed, validated settings and the jobs themselves. The hosted services that
+        // schedule them live in Infrastructure (research R68).
+        services.AddOptions<JobsOptions>().BindConfiguration(JobsOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<JobsOptions>, JobsOptionsValidator>();
+        services.AddSingleton<JobTelemetry>();
+        services.AddScoped<ExpireOrdersJob>();
+        services.AddScoped<SettlePaymentsJob>();
+        services.AddScoped<PurgeIdempotencyJob>();
         return services;
     }
 }

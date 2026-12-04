@@ -54,6 +54,15 @@ public sealed class StartupValidationTests
     [InlineData("Orders:StalePaymentSeconds", "10", "Orders:StalePaymentSeconds")]
     [InlineData("Payments:CircuitBreaker:FailureRatio", "0", "Payments:CircuitBreaker:FailureRatio")]
     [InlineData("Payments:CircuitBreaker:BreakDurationSeconds", "0", "Payments:CircuitBreaker:BreakDurationSeconds")]
+    [InlineData("Jobs:OrderExpiry:IntervalSeconds", "1", "Jobs:OrderExpiry:IntervalSeconds")]
+    [InlineData("Jobs:OrderExpiry:BatchSize", "5001", "Jobs:OrderExpiry:BatchSize")]
+    [InlineData("Jobs:PaymentSettlement:IntervalSeconds", "86401", "Jobs:PaymentSettlement:IntervalSeconds")]
+    [InlineData("Jobs:IdempotencyPurge:BatchSize", "0", "Jobs:IdempotencyPurge:BatchSize")]
+    [InlineData("Jobs:ItemBackoffMaxSeconds", "30", "Jobs:ItemBackoffMaxSeconds")]
+    [InlineData("Jobs:LeaseSeconds", "20", "Jobs:LeaseSeconds")]
+    [InlineData("Jobs:LeaseSeconds", "3601", "Jobs:LeaseSeconds")]
+    [InlineData("Jobs:RunRetryLimit", "11", "Jobs:RunRetryLimit")]
+    [InlineData("Jobs:ClockSkewToleranceSeconds", "61", "Jobs:ClockSkewToleranceSeconds")]
     public void Startup_fails_naming_the_invalid_setting(string key, string value, string expectedKeyInMessage)
     {
         var failure = StartupFailure(new ApiFactoryOptions
@@ -267,6 +276,26 @@ public sealed class StartupValidationTests
         };
 
         AssertTimingOutcome(options, valid, "Orders:StalePaymentSeconds (" + stalePaymentSeconds + ") must be greater than Payments:TimeoutSeconds");
+    }
+
+    /// <summary>T012: <c>Jobs:LeaseSeconds</c> must exceed 2 × <c>Payments:TimeoutSeconds</c> + 10 (research R77).</summary>
+    [Theory]
+    [InlineData("10", "30", false)]
+    [InlineData("10", "31", true)]
+    [InlineData("20", "50", false)]
+    [InlineData("20", "51", true)]
+    public void The_job_lease_must_outlast_two_provider_calls(string paymentsTimeout, string leaseSeconds, bool valid)
+    {
+        var options = new ApiFactoryOptions
+        {
+            Settings = new Dictionary<string, string?>
+            {
+                ["Payments:TimeoutSeconds"] = paymentsTimeout,
+                ["Jobs:LeaseSeconds"] = leaseSeconds,
+            },
+        };
+
+        AssertTimingOutcome(options, valid, "Jobs:LeaseSeconds (" + leaseSeconds + ") must be greater than 2 × Payments:TimeoutSeconds + 10");
     }
 
     private static void AssertTimingOutcome(ApiFactoryOptions options, bool valid, string expectedMessage)

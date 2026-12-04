@@ -303,6 +303,37 @@ JSON and query-string input must carry `Z` or an explicit offset; output is alwa
 - **Correlation**: `X-Correlation-ID` is accepted when safe, otherwise generated, and is forwarded on
   outbound `HttpClient` calls.
 
+## Background jobs (feature 005)
+
+Three jobs (`order-expiry`, `payment-settlement`, `idempotency-purge`) run inside the API process. The job logic is
+plain Application code (`Application/Jobs`); one `JobHostedService` per job (Infrastructure) owns its schedule
+([0020](adr/0020-in-process-jobs-with-database-lease.md)). The jobs settle orders through `IOrderSettlement`, the same code the
+request paths use ([0021](adr/0021-shared-settlement-and-item-backoff.md)).
+
+```text
+JobHostedService (one per job)
+  wait for ApplicationStarted
+  loop:
+    IJobLeaseStore.TryAcquire(job)  ── Held / NotDue ──► sleep (bounded by the interval) ──┐
+        │ Acquired                                                                         │
+        ▼                                                                                  │
+    run (own DI scope, CorrelationId = run id), retry with growing waits keeping the lease │
+        IJobWorkSource.Find…(batch)         ids only, tenant filter ignored                │
+        for each item:  renew lease → tenant scope (order's tenant, actor system)          │
+                        IOrderSettlement.Resolve… / ExpireAsync → Changed | NothingToDo    │
+                        | ProviderUnreachable | exception → job_item_failures backoff      │
+    IJobLeaseStore.Release(result, next_due_at = end of run + interval)  ──────────────────┘
+  on stop: abort between items, release under its own 5 s token with next_due_at = now
+```
+
+- `job_leases` (one row per job: holder, lease expiry, next due, last result, consecutive failures) and `job_item_failures`
+  are the only new tables; every time in them is the database clock.
+- `IJobWorkSource` is the **queue seam** (`INT-02`): a later version can publish one message per order instead of returning
+  IDs, and the job body stays the same. `IJobLeaseStore` is the **cache seam** (`INT-04`): a Redis-backed store can replace the
+  table without touching a job.
+- Logs, metrics (meter `Acme.Ticketing.Jobs`) and alerts are described in
+  [operations/jobs.md](operations/jobs.md). Jobs have no health check.
+
 ## Phase 2 seams
 
 Phase 2 items (queue, cache, object storage, notifications, real-time, service-to-service auth) are not

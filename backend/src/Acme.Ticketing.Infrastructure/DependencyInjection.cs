@@ -6,6 +6,7 @@ using Acme.Ticketing.Application.TicketTypes;
 using Acme.Ticketing.Application.Venues;
 using Acme.Ticketing.Infrastructure.Hosting;
 using Acme.Ticketing.Infrastructure.Idempotency;
+using Acme.Ticketing.Infrastructure.Jobs;
 using Acme.Ticketing.Infrastructure.Options;
 using Acme.Ticketing.Infrastructure.Payments;
 using Acme.Ticketing.Infrastructure.Persistence;
@@ -96,6 +97,9 @@ public static class DependencyInjection
         services.AddScoped<DevDataSeeder>();
 
         services.AddHostedService<DatabaseInitializerHostedService>();
+
+        // Background jobs: stores, tenant scopes and one hosted service per job, started after the initializer (INT-01).
+        services.AddJobs();
 
         // Database spans come from the provider, so they are registered here, not in the Api (DAT-02, R14).
         services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddNpgsql());

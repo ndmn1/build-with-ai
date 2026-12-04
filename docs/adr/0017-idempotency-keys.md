@@ -41,10 +41,10 @@ the second time must be the same, refusals included ("not enough tickets", "paym
 
 - The raw claim and takeover SQL names `tenant_id` itself (it can't use the EF query filter) and writes the id, version
   and stamps; this is the 003 entry in the plan's Complexity Tracking, extended.
-- Expired rows are only reused by takeover. Feature 005's clean-up job purges them using the `expires_at` index.
+- Expired rows are only reused by takeover. Feature 005 now purges them with the `idempotency-purge` job (ADR 0020): completed records whose `expires_at` has passed, and `in_progress` records whose lease ended more than one full `Idempotency:LeaseSeconds` ago, deleted in chunks of 500 using the `expires_at` index.
 - Stored responses can hold the buyer's name and email, because a replay must be byte-identical (FR-309). This is a
   deliberate, contained use of personal data (FR-328, `SEC-05`): a stored response is only returned to the caller and
   organizer that created it (`IdempotencyTests.A_stored_response_is_never_returned_to_another_caller`), it expires after
-  24 hours and is purged by feature 005, the request body is stored only as a hash, and logs and audit records never hold
+  24 hours and is purged by the feature 005 job (rule above), the request body is stored only as a hash, and logs and audit records never hold
   it (`OrdersCrossCuttingTests.Sc_304_*`). Masking the stored body and rebuilding the buyer fields on replay was rejected:
   it would make the replay depend on the current order row and break "same response" if the order changed since.

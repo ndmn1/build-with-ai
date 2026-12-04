@@ -27,6 +27,8 @@ alternatives and the consequences, and links the files that implement it. The de
 | [0017](0017-idempotency-keys.md) | Idempotency keys as a middleware over a committed claim row | Accepted |
 | [0018](0018-order-holds-and-availability.md) | Order holds, computed availability and the extended lock order | Accepted |
 | [0019](0019-payment-gateway-and-unknown-outcomes.md) | Payment gateway, unknown outcomes and never charging twice | Accepted |
+| [0020](0020-in-process-jobs-with-database-lease.md) | In-process jobs with a database lease and schedule | Accepted |
+| [0021](0021-shared-settlement-and-item-backoff.md) | One settlement code path, poison-item backoff and a skew-tolerant clock | Accepted |
 
 To add an ADR, copy the structure of an existing one, use the next number, and add a row here. When a
 decision is replaced, set the old ADR's status to `Superseded by NNNN` instead of deleting it.

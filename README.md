@@ -242,6 +242,26 @@ service with a message that names the key. Environment variables use `__` as the
 | `Logging:Masking:PropertyNames` | Password, Secret, Token, Authorization, Cookie, Email, Phone, CardNumber, BuyerName, BuyerEmail, PaymentToken | — | no |
 | `Serilog:*` | set in code | overrides allowed | no |
 
+### Background jobs (feature 005)
+
+Three jobs run inside the API: `order-expiry`, `payment-settlement` and `idempotency-purge`. Settings are in section `Jobs`
+(defaults in `appsettings.json`; the full table, the log events, metrics and a stuck-order query are in
+[docs/operations/jobs.md](docs/operations/jobs.md)).
+
+| Key | Default | Valid values | Secret |
+|---|---|---|---|
+| `Jobs:Enabled` | `true` | `false` turns every job off in this copy | no |
+| `Jobs:LeaseSeconds` | 120 | 10 – 3 600, and greater than `2 × Payments:TimeoutSeconds + 10` | no |
+| `Jobs:RunRetryLimit` / `RunRetryBaseSeconds` | 3 / 2 | 0 – 10 / 1 – 60 | no |
+| `Jobs:ItemBackoffBaseSeconds` / `ItemBackoffMaxSeconds` | 60 / 3 600 | 1 – 3 600 / base – 86 400 | no |
+| `Jobs:ItemFailuresBeforeAlert` / `RunFailuresBeforeAlert` | 5 / 5 | 1 – 100 | no |
+| `Jobs:ClockSkewToleranceSeconds` | 5 | 0 – 60 | no |
+| `Jobs:OrderExpiry` / `PaymentSettlement` : `Enabled`, `IntervalSeconds`, `BatchSize` | true, 60, 200 | interval 5 – 86 400, batch 1 – 5 000 | no |
+| `Jobs:IdempotencyPurge` : `Enabled`, `IntervalSeconds`, `BatchSize` | true, 900, 5 000 | batch 1 – 100 000 | no |
+
+Run only the job tests with `dotnet test tests/Acme.Ticketing.IntegrationTests -c Release --filter "FullyQualifiedName~Jobs"`
+(a few take several seconds because they run the real loop).
+
 `Tenancy:DefaultTenantId` was removed in feature 002: the organizer now comes from the credential's
 `tenant_id` claim, and a leftover value is ignored. Organizers live in the `organizers` table; add,
 rename, suspend and reactivate them with the SQL in [docs/operations/organizers.md](docs/operations/organizers.md).
@@ -267,8 +287,8 @@ backend/
   Acme.Ticketing.slnx, global.json, Directory.Build.props, Directory.Packages.props, .config/, Dockerfile
   src/
     Acme.Ticketing.Domain/          entities and their rules; no framework or database references
-    Acme.Ticketing.Application/     use cases (EventService, VenueService, TicketTypeService), commands, responses, abstractions
-    Acme.Ticketing.Infrastructure/  EF Core + PostgreSQL, migrations, row locks, tenancy, interceptors, time zones, seeding
+    Acme.Ticketing.Application/     use cases (EventService, VenueService, TicketTypeService, OrderService, OrderSettlement), jobs, commands, responses, abstractions
+    Acme.Ticketing.Infrastructure/  EF Core + PostgreSQL, migrations, row locks, tenancy, interceptors, time zones, seeding, job hosting and lease store
     Acme.Ticketing.Api/             controllers, request DTOs + validators, middleware, observability
   tests/
     Acme.Ticketing.UnitTests/         domain rules and services (NSubstitute, FakeTimeProvider)

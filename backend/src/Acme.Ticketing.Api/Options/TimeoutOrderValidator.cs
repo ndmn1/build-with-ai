@@ -1,3 +1,4 @@
+using Acme.Ticketing.Application.Jobs;
 using Acme.Ticketing.Application.Orders;
 using Microsoft.Extensions.Options;
 
@@ -44,5 +45,24 @@ public sealed class TimeoutOrderValidator(
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+}
+
+/// <summary>
+/// The lease rule of the background jobs (research R77, <c>contracts/jobs-settings.md</c>, CB-04):
+/// <c>Jobs:LeaseSeconds</c> &gt; 2 × <c>Payments:TimeoutSeconds</c> + 10, because the lease is renewed after each item and
+/// one item makes at most two provider calls, so the lease can't lapse while an item runs.
+/// </summary>
+public sealed class JobsLeaseValidator(IConfiguration configuration) : IValidateOptions<JobsOptions>
+{
+    public ValidateOptionsResult Validate(string? name, JobsOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var paymentsTimeout = configuration.GetValue("Payments:TimeoutSeconds", TimeoutOrderValidator.DefaultPaymentsTimeoutSeconds);
+        var minimum = (2 * paymentsTimeout) + 10;
+        return options.LeaseSeconds > minimum
+            ? ValidateOptionsResult.Success
+            : ValidateOptionsResult.Fail(
+                $"Jobs:LeaseSeconds ({options.LeaseSeconds}) must be greater than 2 × Payments:TimeoutSeconds + 10 ({minimum}).");
     }
 }

@@ -16,7 +16,7 @@ public sealed class OrderAdminServiceTests
     private static readonly CancellationToken Token = new CancellationTokenSource().Token;
 
     private readonly IOrderRepository _orders = Substitute.For<IOrderRepository>();
-    private readonly IOrderService _orderService = Substitute.For<IOrderService>();
+    private readonly IOrderSettlement _orderService = Substitute.For<IOrderSettlement>();
     private readonly IUnitOfWork _unitOfWork = Substitute.For<IUnitOfWork>();
     private readonly IPaymentGateway _gateway = Substitute.For<IPaymentGateway>();
     private readonly IApplicationStopping _stopping = Substitute.For<IApplicationStopping>();
@@ -117,7 +117,7 @@ public sealed class OrderAdminServiceTests
         _orderService.ResolvePendingPaymentAsync(default, default, default).ReturnsForAnyArgs(_ =>
         {
             _order.MarkRefundNotFound(attempt.Id, Now);
-            return Task.CompletedTask;
+            return Task.FromResult(SettlementResult.Changed);
         });
         var keys = new List<string>();
         _gateway.RefundAsync(Arg.Do<RefundRequest>(r => keys.Add(r.ProviderKey)), Arg.Any<CancellationToken>()).Returns(GatewayResult.Succeeded("re_1"));

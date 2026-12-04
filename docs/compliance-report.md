@@ -4,13 +4,14 @@ Status of every backend checklist item in [backend-scaffold-checklist.md](../bac
 whose `Applies?` is **Yes** (54 items), as required by `OPS-04`. Each feature updates this report as
 items pass their "How to verify" step.
 
-- **Last updated**: 2026-12-04, feature [004-orders-purchase](../specs/004-orders-purchase/spec.md)
+- **Last updated**: 2026-12-05, feature [005-background-workers](../specs/005-background-workers/spec.md)
 - **Evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4, and the GitHub Actions `ci`
   workflow run 46494457777 on `main` at `3252496`, the feature 002 implementation (`build-test`,
   `security` and `image` all successful). The convergence follow-up `c03fca6` (T088, T089: one test
   class and this report) was verified locally. Feature 003 (venues and ticket types) was verified locally;
   its CI run is recorded when the feature is pushed. Feature 004 (orders, idempotency and the payment sandbox) was
-  verified locally; its CI run is recorded when the feature is pushed.
+  verified locally; its CI run is recorded when the feature is pushed. Feature 005 (background workers) was verified locally;
+  its CI run is recorded when the feature is pushed.
 
 Status values: **Pass** (verified), **Partial** (the part delivered so far is verified; the rest is
 scheduled), **Pending** (scheduled in a later feature).
@@ -19,12 +20,38 @@ scheduled), **Pending** (scheduled in a later feature).
 
 | Status | Count | Items |
 |---|---|---|
-| Pass | 49 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-05–08, DAT-01–06, INT-03, OBS-01–06, TST-01–05, DEL-01, DEL-02 |
+| Pass | 50 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-05–08, DAT-01–06, INT-01, INT-03, OBS-01–06, TST-01–05, DEL-01, DEL-02 |
 | Partial | 2 | DEL-05, OPS-04 |
-| Pending | 3 | SEC-04, INT-01, INT-08 |
+| Pending | 2 | SEC-04, INT-08 |
 
 Not counted: `API-16` (`No`, the API is code-first), Phase 2 deferrals (`SEC-03`, `INT-02`, `INT-04`–`INT-07`)
 and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
+
+## Verification results (feature 005)
+
+| Check | Result |
+|---|---|
+| `dotnet restore --locked-mode` | Pass (no package or lock file changed; the migration is additive) |
+| `dotnet format --verify-no-changes` | Pass (no changes) |
+| `dotnet build -c Release` | Pass, 0 warnings, 0 errors |
+| Unit tests | 527 passed |
+| Architecture tests | 10 passed (new: Application's `Jobs` namespace does not reference `Microsoft.Extensions.Hosting`, and hosted services exist only in Infrastructure) |
+| Integration tests (PostgreSQL in Testcontainers, `Category!=Performance`) | 1028 passed |
+| Line coverage, Domain + Application (gate 80 %) | **95.5 %** (Application 96.2 %, Domain 94.4 %), branch 87.5 % |
+| SC-401 expiry within 65 s (`OrderExpiryJobTests.With_the_default_interval_and_skew_*`) | with a 60 s interval and 5 s tolerance an order is expired no later than 65 s after its hold end, and never earlier (an order 1 s inside the tolerance is untouched) |
+| SC-402, SC-404 one settlement path (`SettlementParityTests`, `PaymentSettlementJobTests`) | a job and a read of the order reach the same status, tickets, `order.paid` count and payment rows; a request and the job racing on one order apply it once, 5 rounds |
+| SC-403 two copies (`TwoCopiesTests`, `JobLeaseStoreTests`) | two copies over 50 due orders: exactly one `order.expired` record each; 50 rounds of two stores racing for one due job give exactly one winner; a stopped copy hands over at once; a dead copy is replaced when its lease lapses |
+| SC-405 no personal data (`JobLogScanTests`) | buyer name, buyer email and a payment token appear in no log line, metric tag or audit change of a run with a poison order and an unreachable provider; every line of one run has one `CorrelationId`, equal to the `correlation_id` of the audit records it wrote |
+| SC-406 backlog (`JobsPerformanceTests`, `Category=Performance`, local) | with 100 000 expired idempotency records and 10 000 expired orders, request p95 under the backlog within 10 % of the baseline (+ 5 ms) while the jobs clear it |
+| `dotnet ef migrations has-pending-model-changes` | Pass; `AddBackgroundJobs` is additive (2 tables, 2 partial indexes) |
+
+Deviations from the plan, both small: (1) Application cannot reference `Microsoft.Extensions.Logging` without a package and
+lock-file change, so job code reports through an `IJobEvents` port and the log messages (events 5001, 5002, 5010–5021) live in
+Infrastructure. (2) The three hosted services are registered by `AddJobs()` and decide at run time whether to run
+(`Jobs:Enabled`, `Jobs:<Job>:Enabled`), so a setting never changes the set of services.
+
+Not yet done: **T059**, the by-hand walkthrough of quickstart sections 1–8 with the short-time settings. Every section has an
+automated test (section 6 is `PoisonItemTests`), but the walkthrough itself has not been run, so the task stays open.
 
 ## Verification results (feature 004)
 
@@ -266,7 +293,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
-| INT-01 Background worker | Pending | — | Feature 005 |
+| INT-01 Background worker | Pass | `Application/Jobs/` (`ItemJob`, `ExpireOrdersJob`, `SettlePaymentsJob`, `PurgeIdempotencyJob`, `JobsOptions`, `JobTelemetry`), `Application/Orders/OrderSettlement.cs` (the one settlement path), `Infrastructure/Jobs/` (`JobHostedService`, `EfJobLeaseStore`, `EfJobItemFailureStore`, `EfJobWorkSource`, `EfIdempotencyPurger`, `JobLog`), migration `AddBackgroundJobs`; ADRs 0020, 0021; `docs/operations/jobs.md` | `OrderExpiryJobTests` (11), `PaymentSettlementJobTests` (7), `SettlementParityTests`, `JobTenantScopeTests`, `IdempotencyPurgeJobTests`, `TwoCopiesTests`, `PoisonItemTests`, `RunRetryTests`, `ShutdownTests` (5 stops mid-run), `JobLogScanTests`, `JobSettingsTests`, `JobReadinessTests`, `JobTelemetryTests`, `JobLeaseStoreTests` (50-round race), unit tests for each job, `OrderSettlement` and the backoff; a job runs with the lease, retries, backs off a poison item, and aborts and hands over on stop |
 | INT-03 External system integration | Pass | `Application/Abstractions/IPaymentGateway.cs`, `Infrastructure/Payments/HttpPaymentGateway.cs` (typed client with `AddResilienceHandler`: total timeout, GET-only retry, circuit breaker), `SimulatedPaymentGateway.cs`, `PaymentsOptions.cs`, `PaymentProviderHealthCheck.cs`; ADR 0019 | `HttpPaymentGatewayTests` against `FakePaymentProviderServer` (mappings, headers, minor units, no POST retry, GET retry, timeout, circuit opens and fails fast, readiness `Degraded` with 200), `OrdersCrossCuttingTests` (simulated provider), `StartupValidationTests` (`Simulated` refused outside Development and Testing, HTTPS, key) |
 | INT-08 Cloud integrations behind interfaces | Pending | Seams described in `docs/architecture.md` | When a cloud adapter is first needed (by 007) |
 
@@ -285,11 +312,26 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
-| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 357 tests (003: venue, ticket type, aggregate, reference data and service tests) |
-| TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 97.2 % locally (003; Domain 95.0 %, Application 98.7 %); 002 CI coverage gate passed (`3252496`, run 46494457777); negative check |
-| TST-03 Integration tests | Pass | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn with triggers off for the reset session only, `ApiFactory` trusting `TestTokens`) | 647 tests, including `AuthenticationTests` (25), `TenantIsolationTests` (17), `RolePermissionTests` (75), the audit tests (47), `RateLimitingTests` (7), `CorsTests` (6), `StartupValidationTests` (53); 003: venues (65), ticket types (73 incl. `CapacityConcurrencyTests`), `EventVenueTests` (15), `DevDataSeederTests` (13), `UnitOfWorkTests` (8), `TimeZoneCatalogTests` (11) |
+| TST-01 Unit tests with mocks | Pass | `tests/Acme.Ticketing.UnitTests` (xUnit v3, NSubstitute, `FakeTimeProvider`) | 357 tests (003: venue, ticket type, aggregate, reference data and service tests); 005: 527 tests (jobs, settlement, backoff, options) |
+| TST-02 Coverage report | Pass | coverlet + ReportGenerator, 80 % gate in `ci.yml` | 97.2 % locally (003; Domain 95.0 %, Application 98.7 %); 002 CI coverage gate passed (`3252496`, run 46494457777); negative check; 005: 95.5 % locally (Domain 94.4 %, Application 96.2 %) |
+| TST-03 Integration tests | Pass | `tests/Acme.Ticketing.IntegrationTests` (Testcontainers, Respawn with triggers off for the reset session only, `ApiFactory` trusting `TestTokens`) | 647 tests, including `AuthenticationTests` (25), `TenantIsolationTests` (17), `RolePermissionTests` (75), the audit tests (47), `RateLimitingTests` (7), `CorsTests` (6), `StartupValidationTests` (53); 003: venues (65), ticket types (73 incl. `CapacityConcurrencyTests`), `EventVenueTests` (15), `DevDataSeederTests` (13), `UnitOfWorkTests` (8), `TimeZoneCatalogTests` (11); 005: 1028 tests, 85 more in `Jobs/` against PostgreSQL with a fake clock, real loops and real waits |
 | TST-04 Authorization tests | Pass | `tests/Acme.Ticketing.IntegrationTests/Security/AuthorizationMatrixTests.cs` | 49 tests (003 adds the 10 venue and ticket type operations): every endpoint is public on purpose or bound to exactly one permission policy and listed; every protected operation → 401 without a token, 403 without the permission, 404 for another organizer's item |
-| TST-05 Architecture tests | Pass | `tests/Acme.Ticketing.ArchitectureTests` (ArchUnitNET, `Program.cs` rule) | 8 tests (003: NodaTime only in Infrastructure, `LayerDependencyTests`); negative check |
+| TST-05 Architecture tests | Pass | `tests/Acme.Ticketing.ArchitectureTests` (ArchUnitNET, `Program.cs` rule) | 8 tests (003: NodaTime only in Infrastructure, `LayerDependencyTests`); negative check; 005: 10 tests (jobs namespace free of hosting, hosted services only in Infrastructure) |
+
+### Evidence added by feature 005
+
+| Item | Evidence |
+|---|---|
+| OBS-01, OBS-02 | job lines are source-generated, structured, carry `CorrelationId` and `Job`; `JobLogScanTests` |
+| OBS-04 | alerts are log events 5001 and 5002 with identifiers only; `RunRetryTests`, `PoisonItemTests` |
+| OBS-05 | meter `Acme.Ticketing.Jobs` added to `OpenTelemetrySetup`; `JobTelemetryTests` |
+| OBS-06 | no transaction during a provider call (lookup outside, apply under the order lock); stop releases the lease under its own token; `ShutdownTests` |
+| SEC-05, SEC-06 | discovery selects ids only; every item runs in the order's tenant; `JobTenantScopeTests`, `JobWorkSourceTests` |
+| SEC-07 | `order.expired` and settlement changes are audited by `system` in the same save; `OrderExpiryJobTests`, `PaymentSettlementJobTests` |
+| DAT-03, DAT-05 | `AddBackgroundJobs` migration (additive), keys, checks and partial indexes; `JobMigrationTests` |
+| API-10 | no endpoint added; an unchanged `GET` of an order returns the same body whether a job or the request settled it; `SettlementParityTests` |
+| CB-04 | `Jobs:*` validated on start, lease rule in the Api validator; `JobsOptionsValidatorTests`, `StartupValidationTests` |
+| DEL-05, OPS-04 | `README.md`, `docs/architecture.md`, `docs/operations/jobs.md`, ADRs 0020 and 0021; this report |
 
 ### Delivery and operations
 

@@ -6,6 +6,7 @@ using Acme.Ticketing.Api.OpenApi;
 using Acme.Ticketing.Api.Options;
 using Acme.Ticketing.Api.Security;
 using Acme.Ticketing.Application.Abstractions;
+using Acme.Ticketing.Application.Jobs;
 using Acme.Ticketing.Application.Orders;
 using Asp.Versioning;
 using FluentValidation;
@@ -33,6 +34,7 @@ public static class DependencyInjection
 
         services.AddScoped<CorrelationContext>();
         services.AddScoped<ICorrelationContext>(sp => sp.GetRequiredService<CorrelationContext>());
+        services.AddScoped<ICorrelationContextWriter>(sp => sp.GetRequiredService<CorrelationContext>());
 
         // Controllers: validation before the action, envelope after it, strict UTC timestamps (API-04, API-05, R5).
         services
@@ -91,6 +93,7 @@ public static class DependencyInjection
             .Configure<IOptions<RequestLimitsOptions>>((kestrel, limits) =>
                 kestrel.Limits.MaxRequestBodySize = limits.Value.MaxRequestBodySizeBytes);
         services.AddSingleton<IValidateOptions<IdempotencyOptions>, TimeoutOrderValidator>();
+        services.AddSingleton<IValidateOptions<JobsOptions>, JobsLeaseValidator>();
         services.AddRequestTimeouts();
         services.AddOptions<RequestTimeoutOptions>()
             .Configure<IOptions<RequestLimitsOptions>>((timeouts, limits) => timeouts.DefaultPolicy = new RequestTimeoutPolicy

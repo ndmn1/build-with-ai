@@ -21,14 +21,6 @@ public interface IOrderService
     Task<OrderResponse> PayAsync(PayOrderCommand command, CancellationToken cancellationToken);
 
     Task<OrderResponse> CancelAsync(Guid orderId, CancellationToken cancellationToken);
-
-    /// <summary>
-    /// Settles every unknown or stale pending payment attempt of the order with the provider (data-model.md "Resolution",
-    /// research R59, R60): charges, refunds and automatic reversals. <paramref name="attendeeId"/> limits it to that
-    /// attendee's order; organizer operations pass <see langword="null"/>. An unreachable provider leaves the attempt as it
-    /// is. Feature 005's worker calls the same method.
-    /// </summary>
-    Task ResolvePendingPaymentAsync(Guid orderId, string? attendeeId, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -46,6 +38,7 @@ public sealed class OrderService(
     ICurrentUser currentUser,
     ITicketCodeGenerator codes,
     IPaymentGateway gateway,
+    IOrderSettlement settlement,
     IApplicationStopping stopping,
     IOptions<OrdersOptions> ordersOptions,
     IOptions<IdempotencyOptions> idempotencyOptions,
@@ -93,7 +86,7 @@ public sealed class OrderService(
         var detail = await orders.GetDetailAsync(orderId, attendeeId, cancellationToken) ?? throw NotFoundException.For(Resource, orderId);
         if (NeedsResolution(detail.Order))
         {
-            await ResolvePendingPaymentAsync(orderId, attendeeId, cancellationToken);
+            await settlement.ResolvePendingPaymentAsync(orderId, attendeeId, cancellationToken);
             detail = await orders.GetDetailAsync(orderId, attendeeId, cancellationToken) ?? throw NotFoundException.For(Resource, orderId);
         }
 
@@ -121,7 +114,7 @@ public sealed class OrderService(
             ?? throw NotFoundException.For(Resource, command.OrderId);
         if (NeedsResolution(detail.Order))
         {
-            await ResolvePendingPaymentAsync(command.OrderId, attendeeId, cancellationToken);
+            await settlement.ResolvePendingPaymentAsync(command.OrderId, attendeeId, cancellationToken);
         }
 
         var start = await unitOfWork.ExecuteInTransactionAsync(ct => StartPaymentAsync(command, detail.Order.EventId, attendeeId, ct), cancellationToken);
@@ -150,7 +143,7 @@ public sealed class OrderService(
         var finish = await unitOfWork.ExecuteInTransactionAsync(ct => FinishPaymentAsync(command.OrderId, attendeeId, charge.AttemptId, result, ct), token);
         if (finish.Reversal is { } reversalId)
         {
-            await SendReversalAsync(command.OrderId, reversalId, token);
+            await settlement.SendReversalAsync(command.OrderId, reversalId, token);
         }
 
         if (finish.Error is { } error)
@@ -167,7 +160,7 @@ public sealed class OrderService(
         var detail = await orders.GetDetailAsync(orderId, attendeeId, cancellationToken) ?? throw NotFoundException.For(Resource, orderId);
         if (NeedsResolution(detail.Order))
         {
-            await ResolvePendingPaymentAsync(orderId, attendeeId, cancellationToken);
+            await settlement.ResolvePendingPaymentAsync(orderId, attendeeId, cancellationToken);
         }
 
         var expired = await unitOfWork.ExecuteInTransactionAsync(
@@ -193,74 +186,6 @@ public sealed class OrderService(
         }
 
         return await DetailAsync(orderId, attendeeId, cancellationToken);
-    }
-
-    public async Task ResolvePendingPaymentAsync(Guid orderId, string? attendeeId, CancellationToken cancellationToken)
-    {
-        var detail = await orders.GetDetailAsync(orderId, attendeeId, cancellationToken);
-        if (detail is null)
-        {
-            return;
-        }
-
-        var staleBefore = clock.GetUtcNow().AddSeconds(-Options.StalePaymentSeconds);
-        var attempts = detail.Order.AttemptsToResolve(staleBefore);
-        if (attempts.Count == 0)
-        {
-            return;
-        }
-
-        var token = stopping.Token;
-        var lookups = new List<(Guid AttemptId, GatewayResult Result)>(attempts.Count);
-        foreach (var attempt in attempts)
-        {
-            try
-            {
-                var result = attempt.Kind == PaymentKind.Charge
-                    ? await gateway.GetChargeAsync(attempt.ProviderKey, token)
-                    : await gateway.GetRefundAsync(attempt.ProviderKey, token);
-                lookups.Add((attempt.Id, result));
-            }
-            catch (PaymentProviderUnavailableException)
-            {
-                // Still unknown: left as is, and the read still answers (contracts/my-orders-api.md "Get").
-            }
-        }
-
-        if (lookups.Count == 0)
-        {
-            return;
-        }
-
-        var toSend = await unitOfWork.ExecuteInTransactionAsync(
-            async ct =>
-            {
-                if (!await orders.LockAsync(orderId, attendeeId, ct))
-                {
-                    return new List<Guid>();
-                }
-
-                var order = await orders.GetForChangeAsync(orderId, ct) ?? throw NotFoundException.For(Resource, orderId);
-                var now = clock.GetUtcNow();
-                var reversals = new List<Guid>();
-                foreach (var (attemptId, result) in lookups)
-                {
-                    if (order.FindPayment(attemptId) is { IsInFlight: true } attempt)
-                    {
-                        Apply(order, attempt, result, now, reversals);
-                    }
-                }
-
-                order.ExpireIfDue(now);
-                await unitOfWork.SaveChangesAsync(ct);
-                return reversals;
-            },
-            token);
-
-        foreach (var reversalId in toSend)
-        {
-            await SendReversalAsync(orderId, reversalId, token);
-        }
     }
 
     private async Task<OrderResponse> PlaceInTransactionAsync(PlaceOrderCommand command, string attendeeId, CancellationToken ct)
@@ -386,135 +311,6 @@ public sealed class OrderService(
 
         await unitOfWork.SaveChangesAsync(ct);
         return new PayFinish(error, reversal);
-    }
-
-    /// <summary>Applies one lookup result (data-model.md "Resolution"); new reversals to send are added to <paramref name="reversals"/>.</summary>
-    private void Apply(Order order, Payment attempt, GatewayResult result, DateTimeOffset now, List<Guid> reversals)
-    {
-        if (attempt.Kind == PaymentKind.Charge)
-        {
-            switch (result.Outcome)
-            {
-                case GatewayOutcome.Succeeded when order.EffectiveStatus(now) == OrderStatus.AwaitingPayment:
-                    order.CompletePayment(attempt.Id, result.Reference, now, codes.NewCode);
-                    break;
-                case GatewayOutcome.Succeeded:
-                    reversals.Add(order.ReverseLateCharge(attempt.Id, result.Reference, now).Id);
-                    break;
-                case GatewayOutcome.Declined:
-                    order.DeclinePayment(attempt.Id, result.Reason ?? DefaultDeclineReason, now);
-                    break;
-                case GatewayOutcome.Rejected:
-                    order.RejectPayment(attempt.Id, result.Reason ?? TokenRejectedMessage, now);
-                    break;
-                case GatewayOutcome.NotFound:
-                default:
-                    order.RejectPayment(attempt.Id, Payment.NoChargeReason, now);
-                    break;
-            }
-
-            return;
-        }
-
-        if (attempt.IsReversal)
-        {
-            switch (result.Outcome)
-            {
-                case GatewayOutcome.Succeeded:
-                    order.CompleteReversal(attempt.Id, result.Reference, now);
-                    break;
-                case GatewayOutcome.Declined:
-                case GatewayOutcome.Rejected:
-                    order.FailReversal(attempt.Id, result.Reason ?? DefaultRefundDeclineReason, now);
-                    reversals.Add(order.RetryReversal(attempt.ChargePaymentId!.Value, now).Id);
-                    break;
-                case GatewayOutcome.NotFound:
-                default:
-                    order.MarkRefundNotFound(attempt.Id, now);
-                    order.RestartRefund(attempt.Id, now);
-                    reversals.Add(attempt.Id);
-                    break;
-            }
-
-            return;
-        }
-
-        switch (result.Outcome)
-        {
-            case GatewayOutcome.Succeeded when order.Status == OrderStatus.Paid:
-                order.CompleteRefund(attempt.Id, result.Reference, now);
-                break;
-            case GatewayOutcome.Declined or GatewayOutcome.Rejected when order.Status == OrderStatus.Paid:
-                order.FailRefund(attempt.Id, result.Reason ?? DefaultRefundDeclineReason, now);
-                break;
-            case GatewayOutcome.NotFound:
-                order.MarkRefundNotFound(attempt.Id, now);
-                break;
-            default:
-                break;
-        }
-    }
-
-    /// <summary>
-    /// Sends one automatic reversal to the provider, outside any transaction, then records its outcome; an unreachable
-    /// provider leaves it unknown for the next resolution.
-    /// </summary>
-    private async Task SendReversalAsync(Guid orderId, Guid reversalId, CancellationToken token)
-    {
-        var detail = await orders.GetDetailAsync(orderId, attendeeId: null, token);
-        if (detail?.Order.FindPayment(reversalId) is not { IsInFlight: true } reversal)
-        {
-            return;
-        }
-
-        var charge = reversal.ChargePaymentId is { } chargeId ? detail.Order.FindPayment(chargeId) : null;
-        GatewayResult? result;
-        try
-        {
-            result = await gateway.RefundAsync(
-                new RefundRequest(reversal.ProviderKey, charge?.ProviderReference, CurrencyCodes.ToMinorUnits(reversal.Amount, reversal.Currency), reversal.Currency, orderId),
-                token);
-        }
-        catch (PaymentProviderUnavailableException)
-        {
-            result = null;
-        }
-
-        await unitOfWork.ExecuteInTransactionAsync(
-            async ct =>
-            {
-                if (!await orders.LockAsync(orderId, attendeeId: null, ct))
-                {
-                    return;
-                }
-
-                var order = await orders.GetForChangeAsync(orderId, ct) ?? throw NotFoundException.For(Resource, orderId);
-                if (order.FindPayment(reversalId) is not { IsInFlight: true } attempt)
-                {
-                    return;
-                }
-
-                var now = clock.GetUtcNow();
-                switch (result?.Outcome)
-                {
-                    case GatewayOutcome.Succeeded:
-                        order.CompleteReversal(reversalId, result.Reference, now);
-                        break;
-                    case GatewayOutcome.Declined or GatewayOutcome.Rejected:
-                        order.FailReversal(reversalId, result.Reason ?? DefaultRefundDeclineReason, now);
-                        break;
-                    default:
-                        if (attempt.Outcome == PaymentOutcome.Pending)
-                        {
-                            order.MarkRefundUnknown(reversalId, now);
-                        }
-
-                        break;
-                }
-
-                await unitOfWork.SaveChangesAsync(ct);
-            },
-            token);
     }
 
     private bool NeedsResolution(Order order) =>

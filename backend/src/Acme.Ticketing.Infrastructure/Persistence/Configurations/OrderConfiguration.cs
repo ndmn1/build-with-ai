@@ -119,6 +119,11 @@ public sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
             .HasFilter($"status IN ({ActiveStatusesSql})")
             .HasDatabaseName("ix_orders_event_id_active");
 
+        // The expiry job's discovery: only awaiting orders, oldest hold first (feature 005, data-model.md "Indexes").
+        builder.HasIndex(o => new { o.HoldExpiresAt, o.Id })
+            .HasFilter("status = 'awaiting_payment' AND is_deleted = false")
+            .HasDatabaseName("ix_orders_hold_expires_at_awaiting");
+
         // List orders: newest first for the organizer and for one attendee; event and buyer email filters (R63).
         builder.HasIndex(o => new { o.TenantId, o.PlacedAt, o.Id })
             .IsDescending(false, true, true)

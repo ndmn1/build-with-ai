@@ -22,7 +22,7 @@ public interface IOrderAdminService
 /// </summary>
 public sealed class OrderAdminService(
     IOrderRepository orders,
-    IOrderService orderService,
+    IOrderSettlement settlement,
     IUnitOfWork unitOfWork,
     IPaymentGateway gateway,
     IApplicationStopping stopping,
@@ -40,7 +40,7 @@ public sealed class OrderAdminService(
 
     public async Task<AdminOrderResponse> GetAsync(Guid orderId, CancellationToken cancellationToken)
     {
-        await orderService.ResolvePendingPaymentAsync(orderId, attendeeId: null, cancellationToken);
+        await settlement.ResolvePendingPaymentAsync(orderId, attendeeId: null, cancellationToken);
         return await DetailAsync(orderId, cancellationToken);
     }
 
@@ -52,7 +52,7 @@ public sealed class OrderAdminService(
             throw NotFoundException.For(Resource, orderId);
         }
 
-        await orderService.ResolvePendingPaymentAsync(orderId, attendeeId: null, cancellationToken);
+        await settlement.ResolvePendingPaymentAsync(orderId, attendeeId: null, cancellationToken);
 
         var start = await unitOfWork.ExecuteInTransactionAsync(
             async ct =>

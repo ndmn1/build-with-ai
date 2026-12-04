@@ -120,6 +120,11 @@ public sealed class PaymentConfiguration : IEntityTypeConfiguration<Payment>
             .HasFilter("request_key IS NOT NULL AND outcome <> 'declined'")
             .HasDatabaseName(UniqueRequestKeyIndex);
         builder.HasIndex(p => p.OrderId).HasDatabaseName("ix_payments_order_id");
+
+        // The settlement job's discovery: only attempts whose outcome is still open (feature 005, data-model.md "Indexes").
+        builder.HasIndex(p => new { p.AttemptedAt, p.Id })
+            .HasFilter("outcome IN ('pending', 'unknown')")
+            .HasDatabaseName("ix_payments_in_flight");
     }
 }
 
