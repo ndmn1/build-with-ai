@@ -1,9 +1,11 @@
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Audit;
+using Acme.Ticketing.Application.CheckIns;
 using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.TicketTypes;
 using Acme.Ticketing.Application.Venues;
+using Acme.Ticketing.Infrastructure.CheckIns;
 using Acme.Ticketing.Infrastructure.Hosting;
 using Acme.Ticketing.Infrastructure.Idempotency;
 using Acme.Ticketing.Infrastructure.Jobs;
@@ -88,6 +90,8 @@ public static class DependencyInjection
         services.AddScoped<IOrganizerDirectory, OrganizerDirectory>();
         services.AddScoped<IAuditRecordReader, AuditRecordReader>();
         services.AddScoped<IOrderRepository, OrderRepository>();
+        services.AddScoped<ICheckInRepository, CheckInRepository>();
+        services.AddSingleton<ICheckInEvents, CheckInEvents>();
         services.AddScoped<IIdempotencyStore, EfIdempotencyStore>();
         services.AddSingleton<ITicketCodeGenerator, RandomTicketCodeGenerator>();
         services.AddSingleton<IApplicationStopping, HostApplicationStopping>();

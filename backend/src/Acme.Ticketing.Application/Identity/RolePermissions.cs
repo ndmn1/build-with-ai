@@ -15,14 +15,20 @@ public static class RolePermissions
             Permissions.EventsRead, Permissions.EventsWrite, Permissions.AuditRead,
             Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
             Permissions.OrdersRead, Permissions.OrdersRefund,
+            Permissions.CheckInsWrite, Permissions.CheckInsRead,
         ],
         [Roles.EventManager] =
         [
             Permissions.EventsRead, Permissions.EventsWrite,
             Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
             Permissions.OrdersRead,
+            Permissions.CheckInsRead,
         ],
-        [Roles.DoorStaff] = [Permissions.EventsRead, Permissions.VenuesRead, Permissions.TicketTypesRead],
+        [Roles.DoorStaff] =
+        [
+            Permissions.EventsRead, Permissions.VenuesRead, Permissions.TicketTypesRead,
+            Permissions.CheckInsWrite, Permissions.CheckInsRead,
+        ],
         [Roles.Attendee] = [Permissions.OrdersBuy],
     }.ToFrozenDictionary(StringComparer.Ordinal);
 

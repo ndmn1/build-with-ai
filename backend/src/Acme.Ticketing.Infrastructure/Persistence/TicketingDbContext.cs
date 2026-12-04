@@ -1,6 +1,7 @@
 using System.Reflection;
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Domain.Audit;
+using Acme.Ticketing.Domain.CheckIns;
 using Acme.Ticketing.Domain.Common;
 using Acme.Ticketing.Domain.Orders;
 using Acme.Ticketing.Domain.Organizers;
@@ -45,6 +46,9 @@ public sealed class TicketingDbContext(DbContextOptions<TicketingDbContext> opti
 
     /// <summary>The current tenant's orders (not deleted), with their lines, payments and tickets (feature 004).</summary>
     public DbSet<Order> Orders => Set<Order>();
+
+    /// <summary>The current tenant's check-ins: append-only, one per ticket (feature 006).</summary>
+    public DbSet<CheckIn> CheckIns => Set<CheckIn>();
 
     /// <summary>The current tenant's claimed idempotency keys (research R57).</summary>
     public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();

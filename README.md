@@ -110,6 +110,9 @@ with no known role can do nothing). The table lives in code only in `RolePermiss
 | `GET /api/v1/orders`, `GET /api/v1/orders/{orderId}` | `orders:read` | ✓ | ✓ | | |
 | `POST /api/v1/orders/{orderId}/refund` (needs `Idempotency-Key`) | `orders:refund` | ✓ | | | |
 | `POST /api/v1/me/orders` (place), `GET /api/v1/me/orders`, `GET …/me/orders/{orderId}`, `POST …/pay`, `POST …/cancel` | `orders:buy` | | | | ✓ |
+| `POST /api/v1/events/{eventId}/check-ins` (needs `Idempotency-Key`) | `check-ins:write` | ✓ | | ✓ | |
+| `GET /api/v1/events/{eventId}/check-ins`, `GET …/attendance` | `check-ins:read` | ✓ | ✓ | ✓ | |
+| `POST /api/v1/events/{eventId}/ticket-lookups` | `check-ins:write` or `check-ins:read` | ✓ | ✓ | ✓ | |
 
 The `attendee` role has no feature 001–003 permission and only sees its own orders; another attendee's or organizer's order
 is `404`. Placing, paying and refunding need an `Idempotency-Key` header (1–100 printable characters, new per user action): a
@@ -118,6 +121,23 @@ while the first request runs `409`. Placing and paying also count against the `p
 tokens only (no card data); locally the simulated provider accepts the sandbox tokens `tok_sandbox_success`,
 `tok_sandbox_decline_insufficient_funds`, `tok_sandbox_decline_card_declined`, `tok_sandbox_invalid`, `tok_sandbox_slow` and
 `tok_sandbox_unavailable` (`tok_sandbox_slow` really waits longer than the provider timeout before the call fails; see [the provider contract](specs/004-orders-purchase/contracts/payment-provider.md)).
+
+### Check-in (feature 006)
+
+Door staff check a ticket in by its code: `POST /api/v1/events/{eventId}/check-ins` with `{ "ticketCode": "…", "gate": "North door" }`
+and an `Idempotency-Key`. The first valid scan of a ticket admits it (`201`); every other scan is refused and records nothing, with
+a distinct problem `type`: `ticket-code-not-recognized` (`404`, the same for a malformed, unknown or another organizer's code),
+and `check-in-not-open`, `ticket-for-different-event`, `ticket-already-checked-in` and `ticket-void` (`422`). Refusals are never
+`409`, so a retry with the same key replays the same refusal. Check-in is open from `CheckIn:OpenBeforeStartMinutes` before the
+event starts to `CheckIn:CloseAfterEndMinutes` after it ends (both edges included, judged by the server clock).
+`GET …/check-ins` lists the history newest first with **cursor paging** (`cursor`, `pageSize` 1–100 default 20, filters `gate`,
+`staffId`, `from`, `to`; `meta.nextCursor` is absent on the last page), `GET …/attendance` gives issued, checked in and not yet in
+total and per ticket type, and `POST …/ticket-lookups` shows a ticket's state (`valid`, `void`, `checkedIn`) without changing
+anything (it is a POST so the code stays out of URLs). No response or log ever has the full ticket code (logs keep four
+characters), the buyer's name or email. Check-ins are never edited or deleted. Run only their tests with
+`dotnet test tests/Acme.Ticketing.IntegrationTests -c Release --filter "FullyQualifiedName~CheckIns"` (the 100 000-scan race of
+`CheckInConcurrencyTests` takes a few minutes). Design: [ADR 0022](docs/adr/0022-check-in-as-append-only-record.md),
+[ADR 0023](docs/adr/0023-cursor-paging-and-refusal-statuses.md).
 
 Refusals come in this order: no or invalid token → `401`; over the rate limit → `429`; missing
 permission, or the organizer is unknown or suspended → `403` (before validation, so no `400`);
@@ -217,6 +237,8 @@ service with a message that names the key. Environment variables use `__` as the
 | `RateLimiting:Authenticated:PermitLimit` / `WindowSeconds` | `100` / `60` | 1 – 100 000 / 1 – 3 600; per signed-in user | no |
 | `RateLimiting:Anonymous:PermitLimit` / `WindowSeconds` | `30` / `60` | 1 – 100 000 / 1 – 3 600; per address, for no or a rejected credential | no |
 | `RateLimiting:Purchase:PermitLimit` / `WindowSeconds` | `10` / `60` | ≥ 1; per signed-in user, on place and pay, on top of the global limit | no |
+| `RateLimiting:CheckIn:PermitLimit` / `WindowSeconds` | `120` / `60` | ≥ 1; per signed-in user, on the check-in action only, on top of the global limit | no |
+| `CheckIn:OpenBeforeStartMinutes` / `CloseAfterEndMinutes` | `240` / `240` | 0 – 10 080; how long before an event starts, and after it ends, tickets can be checked in | no |
 | `Orders:HoldMinutes` / `PaymentGraceMinutes` | `15` / `10` | 1 – 120 / 1 – 60; how long an order holds its tickets, and the extra time while a payment outcome is unknown | no |
 | `Orders:MaxTicketsPerOrder` / `MaxDeclinedPayments` | `10` / `5` | 1 – 100 / 1 – 20 | no |
 | `Orders:StalePaymentSeconds` | `60` | 1 – 600 and greater than `Payments:TimeoutSeconds` | no |
@@ -239,7 +261,7 @@ service with a message that names the key. Environment variables use `__` as the
 | `ForwardedHeaders:Enabled` | `false` | — | no |
 | `ForwardedHeaders:KnownNetworks` | — | valid CIDR; required when `ForwardedHeaders:Enabled` is `true` (only these proxies may set the client address and scheme) | no |
 | `HttpsRedirection:HttpsPort` | — | 1 – 65 535 | no |
-| `Logging:Masking:PropertyNames` | Password, Secret, Token, Authorization, Cookie, Email, Phone, CardNumber, BuyerName, BuyerEmail, PaymentToken | — | no |
+| `Logging:Masking:PropertyNames` | Password, Secret, Token, Authorization, Cookie, Email, Phone, CardNumber, BuyerName, BuyerEmail, PaymentToken, TicketCode | — | no |
 | `Serilog:*` | set in code | overrides allowed | no |
 
 ### Background jobs (feature 005)

@@ -29,6 +29,8 @@ alternatives and the consequences, and links the files that implement it. The de
 | [0019](0019-payment-gateway-and-unknown-outcomes.md) | Payment gateway, unknown outcomes and never charging twice | Accepted |
 | [0020](0020-in-process-jobs-with-database-lease.md) | In-process jobs with a database lease and schedule | Accepted |
 | [0021](0021-shared-settlement-and-item-backoff.md) | One settlement code path, poison-item backoff and a skew-tolerant clock | Accepted |
+| [0022](0022-check-in-as-append-only-record.md) | Check-in as an append-only record, derived ticket state and a ticket lock | Accepted |
+| [0023](0023-cursor-paging-and-refusal-statuses.md) | Cursor paging, refusals as 404 and 422, and lookups as POST | Accepted |
 
 To add an ADR, copy the structure of an existing one, use the next number, and add a row here. When a
 decision is replaced, set the old ADR's status to `Superseded by NNNN` instead of deleting it.

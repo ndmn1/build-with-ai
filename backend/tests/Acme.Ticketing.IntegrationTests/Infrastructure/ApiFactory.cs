@@ -95,6 +95,7 @@ public class ApiFactory : WebApplicationFactory<Program>
                 ["RateLimiting:Authenticated:PermitLimit"] = "100000",
                 ["RateLimiting:Anonymous:PermitLimit"] = "100000",
                 ["RateLimiting:Purchase:PermitLimit"] = "100000",
+                ["RateLimiting:CheckIn:PermitLimit"] = "100000",
 
                 // The slow sandbox token really delays in Development; ordinary tests only need it to fail the call.
                 ["Payments:SimulatedSlowDelayMilliseconds"] = "0",

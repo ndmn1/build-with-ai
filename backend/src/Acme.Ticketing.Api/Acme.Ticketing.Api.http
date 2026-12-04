@@ -8,6 +8,8 @@
 @token = paste-a-token-from-dotnet-user-jwts
 @attendeeToken = paste-an-attendee-token-from-dotnet-user-jwts
 @orderId = paste-an-order-id-from-the-place-response
+@doorToken = paste-a-door-staff-token-from-dotnet-user-jwts
+@ticketCode = paste-a-ticket-code-from-the-paid-order
 
 ### Health: liveness
 GET {{host}}/health/live
@@ -392,4 +394,43 @@ Idempotency-Key: 6f1e2a40-0003-4d6f-9a10-000000000001
 
 ### 004 §7 Audit: the order's history
 GET {{host}}/api/v1/audit-records?itemType=order&itemId={{orderId}}
+Authorization: Bearer {{token}}
+
+### 006 §1 Check-in: admit a valid ticket (door-staff token, new Idempotency-Key per scan) → 201; repeat it as is → same body + Idempotency-Replayed: true
+POST {{host}}/api/v1/events/{{eventId}}/check-ins
+Authorization: Bearer {{doorToken}}
+Idempotency-Key: 6f1e2a40-0004-4d6f-9a10-000000000001
+Content-Type: application/json
+
+{ "ticketCode": "{{ticketCode}}", "gate": "North door" }
+
+### 006 §2 Check-in: the same ticket with a new key → 422 ticket-already-checked-in with the first time, gate and staff name
+POST {{host}}/api/v1/events/{{eventId}}/check-ins
+Authorization: Bearer {{doorToken}}
+Idempotency-Key: 6f1e2a40-0004-4d6f-9a10-000000000002
+Content-Type: application/json
+
+{ "ticketCode": "{{ticketCode}}" }
+
+### 006 §2 Check-in: an unknown code → 404 ticket-code-not-recognized
+POST {{host}}/api/v1/events/{{eventId}}/check-ins
+Authorization: Bearer {{doorToken}}
+Idempotency-Key: 6f1e2a40-0004-4d6f-9a10-000000000003
+Content-Type: application/json
+
+{ "ticketCode": "0123456789ABCDEFGHJKMNPQRS" }
+
+### 006 §5 Look a ticket up without changing anything: valid, void or checkedIn (door-staff, event-manager or organizer-admin; no key)
+POST {{host}}/api/v1/events/{{eventId}}/ticket-lookups
+Authorization: Bearer {{doorToken}}
+Content-Type: application/json
+
+{ "ticketCode": "{{ticketCode}}" }
+
+### 006 §5 Check-in history, newest first, paged by cursor (meta.nextCursor is the cursor of the next page); filters gate, staffId, from, to
+GET {{host}}/api/v1/events/{{eventId}}/check-ins?pageSize=20&gate=North%20door
+Authorization: Bearer {{doorToken}}
+
+### 006 §5 Attendance: issued, checked in and not yet, in total and per ticket type
+GET {{host}}/api/v1/events/{{eventId}}/attendance
 Authorization: Bearer {{token}}

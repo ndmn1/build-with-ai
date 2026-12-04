@@ -13,7 +13,7 @@ public sealed class LoggingMaskOptions
     public const string Mask = "***";
 
     public static readonly IReadOnlyList<string> DefaultPropertyNames =
-        ["Password", "Secret", "Token", "Authorization", "Cookie", "Email", "Phone", "CardNumber", "BuyerName", "BuyerEmail", "PaymentToken"];
+        ["Password", "Secret", "Token", "Authorization", "Cookie", "Email", "Phone", "CardNumber", "BuyerName", "BuyerEmail", "PaymentToken", "TicketCode"];
 
     public IList<string> PropertyNames { get; } = [];
 

@@ -1,5 +1,6 @@
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Identity;
+using Acme.Ticketing.Domain.CheckIns;
 using Acme.Ticketing.Domain.Common;
 using Acme.Ticketing.Domain.Events;
 using Acme.Ticketing.Domain.Orders;
@@ -109,6 +110,7 @@ public sealed partial class DevDataSeeder(
         var inserted = await SeedEventsAsync(cancellationToken);
         await SeedEventVenuesAndTicketTypesAsync(cancellationToken);
         await SeedOrdersAsync(cancellationToken);
+        await SeedCheckInsAsync(cancellationToken);
         return inserted;
     }
 
@@ -347,6 +349,66 @@ public sealed partial class DevDataSeeder(
         }
     }
 
+    /// <summary>
+    /// Sample check-ins (feature 006, FR-522, research R93): for each sample event that is still on and has valid sample tickets,
+    /// up to two of them are checked in by the sample door staff member at "North door" and "South door", through
+    /// <see cref="CheckIn.Record"/>. At least one valid ticket per event stays unchecked, so a developer can try both outcomes. Only tickets without a
+    /// check-in are used and an event stops at two seeded check-ins, so a second run adds nothing.
+    /// </summary>
+    private async Task SeedCheckInsAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().Use(DefaultOrganizerId);
+        scope.ServiceProvider.GetRequiredService<CurrentUser>().Use(SampleDoorStaffId, SampleDoorStaffName);
+        var dbContext = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+
+        var now = clock.GetUtcNow();
+        var events = await dbContext.Set<Event>()
+            .Where(e => SeedEventIds.Contains(e.Id) && e.EndsAt > now)
+            .Select(e => e.Id)
+            .ToListAsync(cancellationToken);
+
+        var added = 0;
+        foreach (var eventId in events)
+        {
+            var already = await dbContext.Set<CheckIn>().CountAsync(c => c.EventId == eventId && c.StaffId == SampleDoorStaffId, cancellationToken);
+            var room = SampleCheckInsPerEvent - already;
+            if (room <= 0)
+            {
+                continue;
+            }
+
+            var candidates = await (
+                    from t in dbContext.Set<Ticket>()
+                    join l in dbContext.Set<OrderLine>() on t.OrderLineId equals l.Id
+                    where t.EventId == eventId
+                        && t.Status == TicketStatus.Valid
+                        && !dbContext.Set<CheckIn>().Any(c => c.TicketId == t.Id)
+                    orderby t.Code
+                    select new { t.Id, l.TicketTypeId, l.TicketTypeName })
+                .Take(room + 1)
+                .ToListAsync(cancellationToken);
+            // Always leave one valid ticket unchecked, so a developer can try both outcomes.
+            foreach (var candidate in candidates.Take(Math.Min(room, candidates.Count - 1)))
+            {
+                var gate = (already + added) % 2 == 0 ? "North door" : "South door";
+                dbContext.Add(CheckIn.Record(eventId, candidate.Id, candidate.TicketTypeId, candidate.TicketTypeName, now, gate, SampleDoorStaffId, SampleDoorStaffName));
+                added++;
+            }
+        }
+
+        if (added > 0)
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+            LogSeededCheckIns(logger, added, environment.EnvironmentName);
+        }
+    }
+
+    private const string SampleDoorStaffId = "dora";
+
+    private const string SampleDoorStaffName = "Dora Door";
+
+    private const int SampleCheckInsPerEvent = 2;
     private static Order? TryBuildSampleOrder(Event sampleEvent, TicketType type, string attendee, string key, string status, DateTimeOffset now, ITicketCodeGenerator codes)
     {
         try
@@ -408,6 +470,8 @@ public sealed partial class DevDataSeeder(
         }
     }
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Seeded {Count} sample check-ins in {Environment}")]
+    private static partial void LogSeededCheckIns(ILogger logger, int count, string environment);
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded {Count} sample organizers in {Environment}")]
     private static partial void LogSeededOrganizers(ILogger logger, int count, string environment);
 

@@ -19,6 +19,9 @@ public static class RateLimitingSetup
     /// <summary>The named policy on placing and paying orders (FR-324, research R65).</summary>
     public const string PurchasePolicy = "purchase";
 
+    /// <summary>The named policy on the check-in action (feature 006 FR-518, research R90).</summary>
+    public const string CheckInPolicy = "check-in";
+
     public static IServiceCollection AddApiRateLimiting(this IServiceCollection services)
     {
         services.AddOptions<RateLimitingOptions>().BindConfiguration(RateLimitingOptions.SectionName).ValidateOnStart();
@@ -44,6 +47,13 @@ public static class RateLimitingSetup
                 limiter.AddPolicy(PurchasePolicy, context =>
                     context.RequestServices.GetRequiredService<CurrentUser>() is { IsSet: true } user
                         ? RateLimitPartition.GetFixedWindowLimiter($"user:{user.UserId}", _ => purchase)
+                        : RateLimitPartition.GetNoLimiter("anonymous"));
+
+                // The same shape for check-in: per signed-in staff member, and set high for a busy entrance.
+                var checkIn = WindowOptions(settings.Value.CheckIn);
+                limiter.AddPolicy(CheckInPolicy, context =>
+                    context.RequestServices.GetRequiredService<CurrentUser>() is { IsSet: true } user
+                        ? RateLimitPartition.GetFixedWindowLimiter($"user:{user.UserId}", _ => checkIn)
                         : RateLimitPartition.GetNoLimiter("anonymous"));
             });
 

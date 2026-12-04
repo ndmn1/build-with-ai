@@ -1,4 +1,5 @@
 using System.Globalization;
+using Acme.Ticketing.Application.Identity;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.OpenApi;
@@ -29,7 +30,8 @@ public sealed class AuthorizationOperationFilter : IOperationFilter
             return;
         }
 
-        var permissions = metadata.OfType<IAuthorizeData>().Select(a => a.Policy).OfType<string>().Distinct().ToList();
+        var permissions = metadata.OfType<IAuthorizeData>().Select(a => a.Policy).OfType<string>().Distinct()
+            .Select(p => p == Permissions.CheckInsLookup ? "check-ins:write or check-ins:read" : p).ToList();
         if (permissions.Count > 0)
         {
             var requirement = $"Requires permission: {string.Join(", ", permissions)}.";

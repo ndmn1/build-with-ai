@@ -25,6 +25,14 @@ public sealed record EnvelopeMeta
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? TotalPages { get; init; }
 
+    /// <summary>The cursor of the next page of a cursor-paged list; left out on the last page (feature 006 research R88).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NextCursor { get; init; }
+
+    /// <summary>Whether a cursor-paged list has another page; left out for every other response.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? HasMore { get; init; }
+
     /// <summary>Written as further <c>meta</c> properties next to the paging fields; nothing when null.</summary>
     [JsonExtensionData]
     public IDictionary<string, object>? Extra { get; init; }

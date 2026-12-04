@@ -4,14 +4,14 @@ Status of every backend checklist item in [backend-scaffold-checklist.md](../bac
 whose `Applies?` is **Yes** (54 items), as required by `OPS-04`. Each feature updates this report as
 items pass their "How to verify" step.
 
-- **Last updated**: 2026-12-05, feature [005-background-workers](../specs/005-background-workers/spec.md)
+- **Last updated**: 2026-12-05, feature [006-check-in](../specs/006-check-in/spec.md)
 - **Evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4, and the GitHub Actions `ci`
   workflow run 46494457777 on `main` at `3252496`, the feature 002 implementation (`build-test`,
   `security` and `image` all successful). The convergence follow-up `c03fca6` (T088, T089: one test
   class and this report) was verified locally. Feature 003 (venues and ticket types) was verified locally;
   its CI run is recorded when the feature is pushed. Feature 004 (orders, idempotency and the payment sandbox) was
   verified locally; its CI run is recorded when the feature is pushed. Feature 005 (background workers) was verified locally;
-  its CI run is recorded when the feature is pushed.
+  its CI run is recorded when the feature is pushed. Feature 006 (check-in) was verified locally; its CI run is recorded when the feature is pushed.
 
 Status values: **Pass** (verified), **Partial** (the part delivered so far is verified; the rest is
 scheduled), **Pending** (scheduled in a later feature).
@@ -26,6 +26,52 @@ scheduled), **Pending** (scheduled in a later feature).
 
 Not counted: `API-16` (`No`, the API is code-first), Phase 2 deferrals (`SEC-03`, `INT-02`, `INT-04`–`INT-07`)
 and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
+
+## Verification results (feature 006)
+
+| Check | Result |
+|---|---|
+| `dotnet restore --locked-mode` | Pass (no package or lock file changed; the migration is additive) |
+| `dotnet format --verify-no-changes` | Pass (no changes) |
+| `dotnet build -c Release` | Pass, 0 warnings, 0 errors |
+| Unit tests | 668 passed (was 528) |
+| Architecture tests | 10 passed |
+| Integration tests (PostgreSQL in Testcontainers, `Category!=Performance`) | 1149 passed (was 1028) |
+| Line coverage, Domain + Application (gate 80 %) | **95.7 %** (Application 96.6 %), branch 88.4 % |
+| SC-501 one admit per ticket (`CheckInConcurrencyTests`) | 100 simultaneous scans of each of 50 tickets, 20 rounds (100 000 requests): exactly one 201 and one row per ticket, every other answer 422 `ticket-already-checked-in`; a held-up ticket does not delay another |
+| SC-502 repeats (`CheckInIdempotencyTests`, `CheckInCancellationTests`) | same key replays status, body and time; a new key finds the first check-in; refusals replay; a 429 does not consume its key; an abandoned request releases its key |
+| SC-503 (`CheckInPerformanceTests`, `Category=Performance`, local) | 5 000 tickets, 20 scanners, 6 500 requests (admits and refusals): p95 = 70.9 ms (target 1 s) |
+| SC-504, SC-505 isolation and permissions (`CheckInTenantIsolationTests`, `AuthorizationMatrixTests`, `RolePermissionTests`) | another organizer's event, ticket, list, attendance and lookup answer the same bytes as unknown ids; matrix covers the four operations for every role |
+| SC-506 audit (`CheckInAuditTests`) | one `check-in.admitted` record per check-in with actor, ids and gate only; none for any refusal; a failure between insert and commit leaves neither row |
+| SC-507 secrecy (`CheckInSensitiveDataTests`) | no full code, buyer name or email in logs or bodies of the full flows; `ticketCode` masked in a logged body |
+| SC-508 summary (`AttendanceTests`, `AttendanceUnderLoadTests`) | 120 / 45 / 75 in total and per type; every poll during 20 parallel scanners had issued = checked in + not yet |
+| SC-509 docs (`CheckInOpenApiTests`) | four operations with permission, key header, 201/400/401/403/404/409/422/429, the refusal types and the cursor parameters |
+| `dotnet ef migrations has-pending-model-changes` | Pass; `AddCheckIns` is additive (1 table, the unique and history indexes, the append-only trigger); `CheckInMigrationTests` |
+
+Findings fixed during the feature: the list query had to be one join (EF could not translate a `Take` before a join) and its gate filter
+uses `ILIKE`; the append-only trigger now allows the foreign key's own `SET NULL` of `ticket_type_id` (found by a test that deleted a ticket
+type); the three nested list/attendance/lookup models were renamed `…Response` to follow the contract-type naming rule.
+
+Deviations from the plan: Application has no logging package, so refusals go through an `ICheckInEvents` port (log event 6001 in
+Infrastructure); there was no business meter, so `Acme.Ticketing.CheckIns` is new; the any-of lookup policy is a requirement and handler;
+an extra index `ix_check_ins_ticket_type_id` supports the foreign key. Three tasks named existing test classes that do not exist or
+would be crowded (`SensitiveDataScanTests`, `RateLimitingTests`, `AuditTrailTests`); new classes were written beside them.
+
+By-hand quickstart walkthrough (T051, 2026-12-05): the API ran in Development against PostgreSQL from `docker compose`, with the
+simulated provider and `dotnet user-jwts` tokens, driven over HTTP by a PowerShell script (no `jq` here).
+- §1 Passed: 201 with ticket type, event title, time, gate and "Dana Door", no buyer or full code; 1 row; audit `check-in.admitted | check-in | dana`.
+- §2 Passed: 404 `ticket-code-not-recognized`; 422 `ticket-for-different-event` with the other event's title; the other organizer got the same 404;
+  a refunded ticket gave 422 `ticket-void`; an event 30 days away gave 422 `check-in-not-open` with `opensAt` and `closesAt`; row and audit counts did not change.
+- §3 Passed: replay with `Idempotency-Replayed: true` and the same body; new key 422 `ticket-already-checked-in` with time, gate and staff name;
+  same key and another body 422 `idempotency-key-reused`; no key 400; 1 row.
+- §4 Passed: 20 parallel scans of one ticket gave 1 created and 19 `ticket-already-checked-in`; 1 row.
+- §5 Passed: attendance agreed (issued 4, checked in 4, not yet 0, equal to the 4 rows); page 2 after a new check-in repeated nothing; `gate` and `staffId`
+  filters worked; `sort=gate` 400; the lookup showed `checkedIn` with time, gate and "Dana Door"; the attendee got 403 on attendance and the manager 403 on check-in.
+- §6 Passed: the other organizer got 404; the raw second insert failed on `ux_check_ins_ticket_id`; the update and delete were refused (`check-ins are append-only`).
+  The log has `CheckInRefused` lines with a 4-character prefix (`ZZZZ…`), no full ticket code (0 of every stored code found) and no buyer name or email.
+- Differences from the quickstart text: the sandbox token is `tok_sandbox_success`; the audit table's time column is `occurred_at`; `staffId` is the token's `sub`
+  (`dana`); the purchase rate limit (10 per 60 s per user) means a script that buys many tickets must pause between sections.
+- Housekeeping: `dotnet user-jwts` reordered `appsettings.Development.json`, which was reverted; the walkthrough rows remain in the local database.
 
 ## Verification results (feature 005)
 
@@ -364,6 +410,21 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | API-10 | no endpoint added; an unchanged `GET` of an order returns the same body whether a job or the request settled it; `SettlementParityTests` |
 | CB-04 | `Jobs:*` validated on start, lease rule in the Api validator; `JobsOptionsValidatorTests`, `StartupValidationTests` |
 | DEL-05, OPS-04 | `README.md`, `docs/architecture.md`, `docs/operations/jobs.md`, ADRs 0020 and 0021; this report |
+
+### Evidence added by feature 006
+
+| Item | Evidence |
+|---|---|
+| API-10 | check-in is behind the `Idempotency-Key` middleware; refusals are 404 and 422 so they replay; `CheckInIdempotencyTests` |
+| API-09 | first cursor paging (`CursorPage<T>`, keyset order, `AllowedQueryParameters`); `ListCheckInsTests`, `CursorPageTests` |
+| API-01–05, API-08, API-14, API-15 | four operations under `/api/v1/events/{eventId}/…`, data + meta envelope, mapper, 201 + `Location`; `CheckInTests`, `CheckInOpenApiTests` |
+| API-06, API-07 | five refusal problem types from the one handler; `CheckInTests` |
+| API-11 | `check-in` limit per user, 429 with `Retry-After`; `CheckInRateLimitTests` |
+| SEC-01, SEC-02 | `check-ins:write` and `check-ins:read`, any-of `check-ins:lookup`; `AuthorizationMatrixTests`, `RolePermissionTests`, `RolePermissionsTests` |
+| SEC-05, SEC-06 | tenant from the token; tenant-named row lock; `CheckInTenantIsolationTests` |
+| SEC-07 | `check-in.admitted` in the same save as the row; `CheckInAuditTests` |
+| DAT-01, DAT-04, DAT-05, DAT-06 | `AddCheckIns`, unique index and trigger, 409 on a unique violation, sample check-ins; `CheckInMigrationTests`, `CheckInBackstopTests`, `DevDataSeederTests` |
+| TST-03–05, CB-04, DEL-05, OPS-04 | `CheckInPerformanceTests`, architecture tests unchanged and passing, `CheckInOptionsValidatorTests`, README, `docs/architecture.md`, ADRs 0022 and 0023, this report |
 
 ### Delivery and operations
 

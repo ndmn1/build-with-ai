@@ -334,6 +334,41 @@ JobHostedService (one per job)
 - Logs, metrics (meter `Acme.Ticketing.Jobs`) and alerts are described in
   [operations/jobs.md](operations/jobs.md). Jobs have no health check.
 
+## Check-in (feature 006)
+
+Door staff admit a ticket once. The module is `CheckIns` in Domain (`CheckIn`, `TicketCodeFormat`, the refusal exceptions),
+Application (`CheckInService`, `CheckInQueryService`, `ICheckInRepository`, `CursorPage<T>`) and Infrastructure
+(`CheckInRepository`, `CheckInConfiguration`, `CheckInEvents`). "Checked in" is derived from `check_ins.ticket_id`; `tickets` and
+`orders` are never written ([0022](adr/0022-check-in-as-append-only-record.md)).
+
+```text
+POST /events/{eventId}/check-ins   (401 → 429 → 403 → Idempotency-Key → 400 → service)
+  CheckInService.AdmitAsync
+    1. normalize the code (Crockford Base32, 26 chars)            → 404 ticket-code-not-recognized
+    2. find the ticket through the tenant filter                  → 404 ticket-code-not-recognized (same bytes)
+    3. find the event (soft-deleted included), check the period   → 422 check-in-not-open
+    4. the ticket's event must be the route's event               → 422 ticket-for-different-event
+    5. ExecuteInTransactionAsync:
+         SELECT 1 FROM tickets WHERE id AND tenant_id FOR UPDATE   (the only lock; no order lock)
+         check-in exists?  → 422 ticket-already-checked-in (with the first one's time, gate, staff)
+         ticket void?      → 422 ticket-void
+         CheckIn.Record + audit entry check-in.admitted, one SaveChanges, commit      → 201
+```
+
+- **Lock order** is event (read, no lock) then ticket, so a check-in never waits for a purchase, and a refund and a check-in of the
+  same ticket meet on the ticket row only. `ux_check_ins_ticket_id` and the `check_ins_append_only` trigger are the backstops.
+- **Refusals** are 404 and 422, never 409, so the `Idempotency-Key` middleware stores and replays them
+  ([0023](adr/0023-cursor-paging-and-refusal-statuses.md)). Application has no logging package: refusals go to the `ICheckInEvents`
+  port (Infrastructure writes the log, with the four-character code prefix only) and to the `Acme.Ticketing.CheckIns` meter
+  (`checkins`, tag `result`).
+- **Reads**: the list is the first **cursor** page (`CursorPage<T>`, keyset `(checked_in_at, id) DESC`); attendance is one grouped
+  statement, so issued, checked in and not yet always agree; the lookup is a `POST` so the code stays out of URLs.
+- **Policies**: `check-ins:write` and `check-ins:read` are permissions; `check-ins:lookup` is an any-of policy (a requirement and
+  handler) and not in `Permissions.All`. The `check-in` rate limit (120 per 60 s per user) covers the action only.
+- **Seams for Phase 2**: a check-in notifier (`INT-06`, `INT-07`) would be called from the one place after the commit in
+  `CheckInService`; the attendance summary can be served from a cache (`INT-04`) because it is one read-only query with a tenant
+  scoped key.
+
 ## Phase 2 seams
 
 Phase 2 items (queue, cache, object storage, notifications, real-time, service-to-service auth) are not

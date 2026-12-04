@@ -1,6 +1,7 @@
 using System.Data;
 using System.Text;
 using Acme.Ticketing.Application.Abstractions;
+using Acme.Ticketing.Application.CheckIns;
 using Acme.Ticketing.Application.Common;
 using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.Venues;
@@ -26,6 +27,7 @@ public sealed class UnitOfWork(TicketingDbContext dbContext) : IUnitOfWork
     {
         [VenueConfiguration.UniqueNameIndex] = VenueService.DuplicateNameDetail,
         [TicketTypeConfiguration.UniqueNameIndex] = Event.DuplicateTicketTypeNameMessage,
+        [CheckInConfiguration.UniqueTicketIndex] = CheckInService.AlreadyCheckedInDetail,
     };
 
     public async Task<int> SaveChangesAsync(CancellationToken cancellationToken)

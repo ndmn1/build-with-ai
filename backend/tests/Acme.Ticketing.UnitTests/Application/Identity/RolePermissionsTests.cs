@@ -16,6 +16,7 @@ public sealed class RolePermissionsTests
                 Permissions.EventsRead, Permissions.EventsWrite, Permissions.AuditRead,
                 Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
                 Permissions.OrdersRead, Permissions.OrdersRefund,
+                Permissions.CheckInsWrite, Permissions.CheckInsRead,
             ],
             ignoreOrder: true);
     }
@@ -28,15 +29,20 @@ public sealed class RolePermissionsTests
                 Permissions.EventsRead, Permissions.EventsWrite,
                 Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
                 Permissions.OrdersRead,
+                Permissions.CheckInsRead,
             ],
             ignoreOrder: true);
     }
 
     [Fact]
-    public void Door_staff_only_read_events_venues_and_ticket_types()
+    public void Door_staff_read_events_venues_and_ticket_types_and_check_attendees_in_and_view_check_ins()
     {
-        RolePermissions.For([Roles.DoorStaff])
-            .ShouldBe([Permissions.EventsRead, Permissions.VenuesRead, Permissions.TicketTypesRead], ignoreOrder: true);
+        RolePermissions.For([Roles.DoorStaff]).ShouldBe(
+            [
+                Permissions.EventsRead, Permissions.VenuesRead, Permissions.TicketTypesRead,
+                Permissions.CheckInsWrite, Permissions.CheckInsRead,
+            ],
+            ignoreOrder: true);
     }
 
     [Theory]
@@ -74,6 +80,7 @@ public sealed class RolePermissionsTests
                 Permissions.EventsRead, Permissions.EventsWrite,
                 Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
                 Permissions.OrdersRead, Permissions.OrdersBuy,
+                Permissions.CheckInsWrite, Permissions.CheckInsRead,
             ],
             ignoreOrder: true);
     }
@@ -81,8 +88,7 @@ public sealed class RolePermissionsTests
     [Fact]
     public void Unknown_roles_are_ignored()
     {
-        RolePermissions.For(["guest", Roles.DoorStaff, "admin"])
-            .ShouldBe([Permissions.EventsRead, Permissions.VenuesRead, Permissions.TicketTypesRead], ignoreOrder: true);
+        RolePermissions.For(["guest", Roles.DoorStaff, "admin"]).ShouldBe(RolePermissions.For([Roles.DoorStaff]), ignoreOrder: true);
     }
 
     [Theory]
@@ -111,6 +117,7 @@ public sealed class RolePermissionsTests
                 Permissions.EventsRead, Permissions.EventsWrite, Permissions.AuditRead,
                 Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
                 Permissions.OrdersBuy, Permissions.OrdersRead, Permissions.OrdersRefund,
+                Permissions.CheckInsWrite, Permissions.CheckInsRead,
             ],
             ignoreOrder: true);
         Permissions.EventsRead.ShouldBe("events:read");
@@ -123,6 +130,43 @@ public sealed class RolePermissionsTests
         Permissions.OrdersBuy.ShouldBe("orders:buy");
         Permissions.OrdersRead.ShouldBe("orders:read");
         Permissions.OrdersRefund.ShouldBe("orders:refund");
+        Permissions.CheckInsWrite.ShouldBe("check-ins:write");
+        Permissions.CheckInsRead.ShouldBe("check-ins:read");
+    }
+
+    /// <summary>Feature 006 FR-516 (contracts/permissions-and-audit.md "Role table"): who may check in and who may view.</summary>
+    [Theory]
+    [InlineData(Roles.OrganizerAdmin, true, true)]
+    [InlineData(Roles.EventManager, false, true)]
+    [InlineData(Roles.DoorStaff, true, true)]
+    [InlineData(Roles.Attendee, false, false)]
+    public void Fr_516_check_in_columns(string role, bool checkInsWrite, bool checkInsRead)
+    {
+        var permissions = RolePermissions.For([role]);
+
+        permissions.Contains(Permissions.CheckInsWrite).ShouldBe(checkInsWrite);
+        permissions.Contains(Permissions.CheckInsRead).ShouldBe(checkInsRead);
+    }
+
+    [Fact]
+    public void Door_staff_gain_no_order_refund_or_write_permission()
+    {
+        var permissions = RolePermissions.For([Roles.DoorStaff]);
+
+        permissions.ShouldNotContain(Permissions.OrdersRead);
+        permissions.ShouldNotContain(Permissions.OrdersRefund);
+        permissions.ShouldNotContain(Permissions.OrdersBuy);
+        permissions.ShouldNotContain(Permissions.EventsWrite);
+        permissions.ShouldNotContain(Permissions.VenuesWrite);
+        permissions.ShouldNotContain(Permissions.TicketTypesWrite);
+    }
+
+    [Fact]
+    public void The_lookup_policy_name_is_not_a_permission()
+    {
+        Permissions.CheckInsLookup.ShouldBe("check-ins:lookup");
+        Permissions.All.ShouldNotContain(Permissions.CheckInsLookup);
+        Roles.All.SelectMany(role => RolePermissions.For([role])).ShouldNotContain(Permissions.CheckInsLookup);
     }
 
     [Theory]

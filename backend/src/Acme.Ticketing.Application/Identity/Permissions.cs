@@ -29,6 +29,18 @@ public static class Permissions
     /// <summary>Refund the organizer's paid orders.</summary>
     public const string OrdersRefund = "orders:refund";
 
+    /// <summary>Check an attendee in at the door (<c>POST /api/v1/events/{eventId}/check-ins</c>).</summary>
+    public const string CheckInsWrite = "check-ins:write";
+
+    /// <summary>See an event's check-ins and attendance.</summary>
+    public const string CheckInsRead = "check-ins:read";
+
+    /// <summary>
+    /// The policy of the ticket lookup: it accepts either <see cref="CheckInsWrite"/> or <see cref="CheckInsRead"/>. A policy
+    /// name only, not a permission: it is not in <see cref="All"/> or in the role table (feature 006 research R87).
+    /// </summary>
+    public const string CheckInsLookup = "check-ins:lookup";
+
     public static IReadOnlyList<string> All { get; } =
-        [EventsRead, EventsWrite, AuditRead, VenuesRead, VenuesWrite, TicketTypesRead, TicketTypesWrite, OrdersBuy, OrdersRead, OrdersRefund];
+        [EventsRead, EventsWrite, AuditRead, VenuesRead, VenuesWrite, TicketTypesRead, TicketTypesWrite, OrdersBuy, OrdersRead, OrdersRefund, CheckInsWrite, CheckInsRead];
 }

@@ -45,6 +45,18 @@ public static class TestTokens
     /// </summary>
     public static string Attendee(int n, Guid tenantId) => For($"attendee-{n}", tenantId, [AttendeeRole], $"Attendee {n}");
 
+    /// <summary>A valid token for door staff member <paramref name="userId"/> of <paramref name="tenantId"/> (organizer A by default).</summary>
+    public static string DoorStaffUser(string userId = "door-1", Guid? tenantId = null, string? displayName = "Dana Door") =>
+        For(userId, tenantId ?? ApiFactory.DefaultTenantId, [DoorStaff], displayName);
+
+    /// <summary>A valid token for event manager <paramref name="userId"/> of <paramref name="tenantId"/> (organizer A by default).</summary>
+    public static string EventManagerUser(string userId = "manager-1", Guid? tenantId = null, string? displayName = "Mia Manager") =>
+        For(userId, tenantId ?? ApiFactory.DefaultTenantId, [EventManager], displayName);
+
+    /// <summary>A valid token for the administrator of another organizer (<paramref name="tenantId"/>), for tenant isolation tests.</summary>
+    public static string AdminOf(Guid tenantId, string userId = "other-admin", string? displayName = "Other Admin") =>
+        For(userId, tenantId, [OrganizerAdmin], displayName);
+
     /// <summary>A token built from <paramref name="spec"/>, which can break any rule on purpose.</summary>
     public static string Create(TokenSpec spec)
     {

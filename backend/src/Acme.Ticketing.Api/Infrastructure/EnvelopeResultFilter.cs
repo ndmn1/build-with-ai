@@ -27,22 +27,30 @@ public sealed class EnvelopeResultFilter : IResultFilter
             return;
         }
 
-        result.Value = value is IPagedResult page
-            ? new Envelope<object>(
-                page.Items,
-                new EnvelopeMeta
-                {
-                    Page = page.Page,
-                    PageSize = page.PageSize,
-                    TotalCount = page.TotalCount,
-                    TotalPages = page.TotalPages,
-                    Extra = page.Extra is { Count: > 0 } extra ? new Dictionary<string, object>(extra, StringComparer.Ordinal) : null,
-                })
-            : new Envelope<object>(value, EnvelopeMeta.Empty);
+        result.Value = value switch
+        {
+            ICursorPagedResult cursorPage => new Envelope<object>(
+                cursorPage.Items,
+                new EnvelopeMeta { PageSize = cursorPage.PageSize, NextCursor = cursorPage.NextCursor, HasMore = cursorPage.HasMore }),
+            IPagedResult page => PagedEnvelope(page),
+            _ => new Envelope<object>(value, EnvelopeMeta.Empty),
+        };
 
         // The declared type described the unwrapped model; let the formatter use the envelope's type.
         result.DeclaredType = null;
     }
+
+    private static Envelope<object> PagedEnvelope(IPagedResult page) =>
+        new(
+            page.Items,
+            new EnvelopeMeta
+            {
+                Page = page.Page,
+                PageSize = page.PageSize,
+                TotalCount = page.TotalCount,
+                TotalPages = page.TotalPages,
+                Extra = page.Extra is { Count: > 0 } extra ? new Dictionary<string, object>(extra, StringComparer.Ordinal) : null,
+            });
 
     public void OnResultExecuted(ResultExecutedContext context)
     {

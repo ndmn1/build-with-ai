@@ -386,7 +386,7 @@ public static class TestData
 
     public static async Task<long> CountRowsAsync(string connectionString, string table)
     {
-        if (table is not ("venues" or "ticket_types" or "events" or "audit_records"))
+        if (table is not ("venues" or "ticket_types" or "events" or "audit_records" or "check_ins"))
         {
             throw new ArgumentOutOfRangeException(nameof(table), table, "Only known tables can be counted.");
         }

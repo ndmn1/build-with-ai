@@ -74,6 +74,29 @@ public sealed class DevDataSeederTests(ApiFactory factory) : IntegrationTestBase
     }
 
     [Fact]
+    public async Task Seeding_adds_up_to_two_sample_check_ins_per_event_by_the_sample_door_staff_and_a_second_run_adds_nothing()
+    {
+        await SeedAsync(Factory);
+        var rows = await QueryAsync(
+            Factory.ConnectionString,
+            "SELECT event_id, gate, staff_id, staff_name FROM check_ins ORDER BY event_id, gate",
+            r => (EventId: r.GetGuid(0), Gate: r.GetString(1), StaffId: r.GetString(2), StaffName: r.GetString(3)));
+        var audits = await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(*) FROM audit_records WHERE item_type = 'check-in'");
+        var notYet = await OrderTestHelpers.ScalarAsync<long>(
+            Factory.ConnectionString,
+            "SELECT count(*) FROM tickets t WHERE t.status = 'valid' AND NOT EXISTS (SELECT 1 FROM check_ins c WHERE c.ticket_id = t.id)");
+
+        await SeedAsync(Factory);
+
+        rows.ShouldNotBeEmpty();
+        rows.ShouldAllBe(r => r.StaffId == "dora" && r.StaffName == "Dora Door" && (r.Gate == "North door" || r.Gate == "South door"));
+        rows.GroupBy(r => r.EventId).ShouldAllBe(g => g.Count() <= 2);
+        audits.ShouldBe(rows.Count);
+        notYet.ShouldBeGreaterThan(0);
+        (await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(*) FROM check_ins")).ShouldBe(rows.Count);
+        (await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(*) FROM audit_records WHERE item_type = 'check-in'")).ShouldBe(audits);
+    }
+    [Fact]
     public async Task Seeded_events_are_visible_through_the_api()
     {
         await SeedAsync(Factory);
@@ -97,6 +120,7 @@ public sealed class DevDataSeederTests(ApiFactory factory) : IntegrationTestBase
         (await TestData.ReadOrganizerAsync(production.ConnectionString, DevDataSeeder.SecondOrganizerId)).ShouldBeNull();
         (await TestData.CountRowsAsync(production.ConnectionString, "venues")).ShouldBe(0);
         (await TestData.CountRowsAsync(production.ConnectionString, "ticket_types")).ShouldBe(0);
+        (await TestData.CountRowsAsync(production.ConnectionString, "check_ins")).ShouldBe(0);
     }
 
     [Fact]

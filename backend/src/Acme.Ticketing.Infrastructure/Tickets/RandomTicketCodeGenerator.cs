@@ -11,7 +11,7 @@ namespace Acme.Ticketing.Infrastructure.Tickets;
 /// </summary>
 public sealed class RandomTicketCodeGenerator : ITicketCodeGenerator
 {
-    public const string Alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    public const string Alphabet = Domain.CheckIns.TicketCodeFormat.Alphabet;
 
     public const int Length = 26;
 

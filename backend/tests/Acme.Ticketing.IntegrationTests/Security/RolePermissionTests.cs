@@ -212,6 +212,48 @@ public sealed class RolePermissionTests(ApiFactory factory) : IntegrationTestBas
     }
 
     /// <summary>A request with a valid venue or ticket type body for writes.</summary>
+    /// <summary>Feature 006 (T022): door staff gain only the two check-in permissions; the manager reads but cannot check in.</summary>
+    [Theory]
+    [InlineData(TestTokens.DoorStaff, "POST", HttpStatusCode.Created)]
+    [InlineData(TestTokens.OrganizerAdmin, "POST", HttpStatusCode.Created)]
+    [InlineData(TestTokens.EventManager, "POST", HttpStatusCode.Forbidden)]
+    [InlineData("attendee", "POST", HttpStatusCode.Forbidden)]
+    [InlineData("guest", "POST", HttpStatusCode.Forbidden)]
+    public async Task Only_door_staff_and_admins_can_check_a_ticket_in(string role, string method, HttpStatusCode expected)
+    {
+        var eventId = await TestData.InsertEventAsync(Factory.ConnectionString, title: "Live", startsAt: DateTimeOffset.UtcNow.AddHours(-1), endsAt: DateTimeOffset.UtcNow.AddHours(2));
+        var typeId = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId);
+        var orderId = await OrderTestHelpers.InsertOrderAsync(
+            Factory.ConnectionString, TestData.OrganizerA, eventId, "buyer-1", "paid", [new(typeId, 1, 25.00m, "General admission")], tickets: true);
+        var code = await OrderTestHelpers.ScalarAsync<string>(Factory.ConnectionString, $"SELECT code FROM tickets WHERE order_id = '{orderId}'");
+        var client = ClientFor($"user-{role}", TestData.OrganizerA, [role]);
+
+        using var request = Request(method, $"/api/v1/events/{eventId}/check-ins");
+        request.Content = JsonContent.Create(new { ticketCode = code });
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var response = await client.SendAsync(request);
+
+        response.StatusCode.ShouldBe(expected, await response.Content.ReadAsStringAsync());
+        if (expected == HttpStatusCode.Forbidden)
+        {
+            await ShouldBeForbiddenAsync(response);
+            (await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(*) FROM check_ins")).ShouldBe(0);
+        }
+    }
+
+    /// <summary>A refusal comes before validation: an invalid body from a forbidden role is 403, not 400.</summary>
+    [Fact]
+    public async Task A_forbidden_role_gets_403_before_the_check_in_body_is_validated()
+    {
+        var eventId = await TestData.InsertEventAsync(Factory.ConnectionString, title: "Live");
+        var manager = ClientFor("manny", TestData.OrganizerA, [TestTokens.EventManager]);
+
+        using var request = Request("POST", $"/api/v1/events/{eventId}/check-ins");
+        request.Content = JsonContent.Create(new { ticketCode = "  " });
+        var response = await manager.SendAsync(request);
+
+        await ShouldBeForbiddenAsync(response);
+    }
     private static HttpRequestMessage NewResourceRequest(string method, string url)
     {
         var request = new HttpRequestMessage(new HttpMethod(method), url);

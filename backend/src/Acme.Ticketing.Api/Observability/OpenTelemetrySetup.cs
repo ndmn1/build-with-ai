@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Acme.Ticketing.Api.Options;
+using Acme.Ticketing.Application.CheckIns;
 using Acme.Ticketing.Application.Jobs;
 using Microsoft.Extensions.Options;
 using OpenTelemetry;
@@ -40,6 +41,7 @@ public static class OpenTelemetrySetup
                 .AddAspNetCoreInstrumentation()
                 .AddRuntimeInstrumentation()
                 .AddMeter(JobTelemetry.MeterName)
+                .AddMeter(CheckInTelemetry.MeterName)
                 .AddReader(sp => CreateMetricReader(sp.GetRequiredService<IOptions<OpenTelemetryOptions>>().Value)));
 
         return services;

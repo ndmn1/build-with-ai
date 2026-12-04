@@ -19,4 +19,14 @@ public static class ProblemTypes
     public const string IdempotencyKeyReused = Base + "idempotency-key-reused";
 
     public const string IdempotencyKeyInUse = Base + "idempotency-key-in-use";
+
+    public const string TicketCodeNotRecognized = Base + "ticket-code-not-recognized";
+
+    public const string CheckInNotOpen = Base + "check-in-not-open";
+
+    public const string TicketForDifferentEvent = Base + "ticket-for-different-event";
+
+    public const string TicketAlreadyCheckedIn = Base + "ticket-already-checked-in";
+
+    public const string TicketVoid = Base + "ticket-void";
 }

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Acme.Ticketing.Application.Common;
 using Acme.Ticketing.Application.Orders;
+using Acme.Ticketing.Domain.CheckIns;
 using Acme.Ticketing.Domain.Common;
 using Acme.Ticketing.Domain.Orders;
 using FluentValidation;
@@ -59,6 +60,7 @@ public sealed partial class GlobalExceptionHandler(
 
     private static ProblemDetails ToProblemDetails(Exception exception, bool isDevelopment) => exception switch
     {
+        CheckInRefusedException refused => CheckInRefusal(refused),
         NotEnoughTicketsException notEnough => NotEnoughTickets(notEnough),
         PaymentDeclinedException declined => new ProblemDetails
         {
@@ -148,6 +150,74 @@ public sealed partial class GlobalExceptionHandler(
         problem.Extensions["shortages"] = exception.Shortages
             .Select(s => new ShortageItem(s.TicketTypeId, s.TicketTypeName, s.Requested, s.Available))
             .ToList();
+        return problem;
+    }
+
+    /// <summary>
+    /// A refused scan (contracts/check-ins-api.md "Refusals", research R84): 404 for a code that is not recognized, 422 for
+    /// the others, never 409, so the request key stores and replays it. Each carries only what door staff need.
+    /// </summary>
+    private static ProblemDetails CheckInRefusal(CheckInRefusedException refused)
+    {
+        var problem = refused.Reason switch
+        {
+            CheckInRefusalReason.CodeNotRecognized => new ProblemDetails
+            {
+                Status = StatusCodes.Status404NotFound,
+                Type = ProblemTypes.TicketCodeNotRecognized,
+                Title = "Ticket code not recognized",
+                Detail = "The ticket code was not recognized.",
+            },
+            CheckInRefusalReason.NotOpen => new ProblemDetails
+            {
+                Status = StatusCodes.Status422UnprocessableEntity,
+                Type = ProblemTypes.CheckInNotOpen,
+                Title = "Check-in is not open",
+                Detail = refused.EventDeleted ? "The event was deleted." : "Check-in is not open for this event now.",
+            },
+            CheckInRefusalReason.WrongEvent => new ProblemDetails
+            {
+                Status = StatusCodes.Status422UnprocessableEntity,
+                Type = ProblemTypes.TicketForDifferentEvent,
+                Title = "Ticket is for a different event",
+                Detail = "This ticket is for a different event.",
+            },
+            CheckInRefusalReason.AlreadyCheckedIn => new ProblemDetails
+            {
+                Status = StatusCodes.Status422UnprocessableEntity,
+                Type = ProblemTypes.TicketAlreadyCheckedIn,
+                Title = "Ticket already checked in",
+                Detail = "This ticket was already checked in.",
+            },
+            _ => new ProblemDetails
+            {
+                Status = StatusCodes.Status422UnprocessableEntity,
+                Type = ProblemTypes.TicketVoid,
+                Title = "Ticket is void",
+                Detail = "This ticket is void.",
+            },
+        };
+
+        switch (refused.Reason)
+        {
+            case CheckInRefusalReason.NotOpen when refused.EventDeleted:
+                problem.Extensions["eventDeleted"] = true;
+                break;
+            case CheckInRefusalReason.NotOpen:
+                problem.Extensions["opensAt"] = Timestamp(refused.OpensAt!.Value);
+                problem.Extensions["closesAt"] = Timestamp(refused.ClosesAt!.Value);
+                break;
+            case CheckInRefusalReason.WrongEvent:
+                problem.Extensions["ticketEventId"] = refused.TicketEventId;
+                problem.Extensions["ticketEventTitle"] = refused.TicketEventTitle;
+                break;
+            case CheckInRefusalReason.AlreadyCheckedIn:
+                problem.Extensions["checkedInAt"] = Timestamp(refused.CheckedInAt!.Value);
+                problem.Extensions["gate"] = refused.Gate;
+                problem.Extensions["staffName"] = refused.StaffName;
+                break;
+        }
+
         return problem;
     }
 

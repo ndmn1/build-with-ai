@@ -14,6 +14,7 @@ public static class AuthorizationSetup
     public static IServiceCollection AddApiAuthorization(this IServiceCollection services)
     {
         services.AddSingleton<IAuthorizationHandler, PermissionHandler>();
+        services.AddSingleton<IAuthorizationHandler, AnyPermissionHandler>();
         services.AddScoped<IAuthorizationHandler, ActiveOrganizerHandler>();
 
         var builder = services.AddAuthorizationBuilder()
@@ -24,6 +25,14 @@ public static class AuthorizationSetup
                 .RequireAuthenticatedUser()
                 .AddRequirements(new PermissionRequirement(permission), new ActiveOrganizerRequirement()));
         }
+
+        // The ticket lookup accepts either check-in permission. A policy name only: it is not a permission, so the
+        // role table stays exactly the two permissions of FR-516 (feature 006 research R87).
+        builder.AddPolicy(Permissions.CheckInsLookup, policy => policy
+            .RequireAuthenticatedUser()
+            .AddRequirements(
+                new AnyPermissionRequirement([Permissions.CheckInsWrite, Permissions.CheckInsRead]),
+                new ActiveOrganizerRequirement()));
 
         return services;
     }

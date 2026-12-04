@@ -46,6 +46,10 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
         ("GET", "/api/v1/orders", Permissions.OrdersRead),
         ("GET", "/api/v1/orders/{orderId}", Permissions.OrdersRead),
         ("POST", "/api/v1/orders/{orderId}/refund", Permissions.OrdersRefund),
+        ("POST", "/api/v1/events/{eventId}/check-ins", Permissions.CheckInsWrite),
+        ("GET", "/api/v1/events/{eventId}/check-ins", Permissions.CheckInsRead),
+        ("GET", "/api/v1/events/{eventId}/attendance", Permissions.CheckInsRead),
+        ("POST", "/api/v1/events/{eventId}/ticket-lookups", Permissions.CheckInsLookup),
     ];
 
     /// <summary>The attendee of organizer A who owns the orders <see cref="ExistingItemsAsync"/> inserts.</summary>
@@ -89,7 +93,7 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
 
             var policies = endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Select(a => a.Policy).Where(p => p is not null).ToList();
             var permission = policies.ShouldHaveSingleItem($"{endpoint.DisplayName} has no permission policy");
-            Permissions.All.ShouldContain(permission!, $"{endpoint.DisplayName} uses an unknown policy");
+            Permissions.All.Append(Permissions.CheckInsLookup).ShouldContain(permission!, $"{endpoint.DisplayName} uses an unknown policy");
 
             var methods = endpoint.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? [];
             foreach (var method in methods)
@@ -121,7 +125,7 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
         var item = await ExistingItemsAsync(path, TestData.OrganizerA);
 
         // No role at all, and the strongest role that still lacks this permission.
-        var lacking = Roles.All.Where(role => !RolePermissions.For([role]).Contains(permission))
+        var lacking = Roles.All.Where(role => !Grants(role, permission))
             .OrderByDescending(role => RolePermissions.For([role]).Count)
             .Take(1)
             .Select(role => new[] { role })
@@ -191,6 +195,15 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
         (await attendee.SendAsync(request)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
     }
 
+    /// <summary>Whether <paramref name="role"/> passes the policy: the lookup policy accepts either check-in permission (feature 006 research R87).</summary>
+    private static bool Grants(string role, string permission)
+    {
+        var granted = RolePermissions.For([role]);
+        return permission == Permissions.CheckInsLookup
+            ? granted.Contains(Permissions.CheckInsWrite) || granted.Contains(Permissions.CheckInsRead)
+            : granted.Contains(permission);
+    }
+
     private static bool IsAttendeeRoute(string path) => path.StartsWith("/api/v1/me/", StringComparison.Ordinal);
 
     /// <summary>The route parameters of an existing item of <paramref name="organizer"/> for <paramref name="path"/>.</summary>
@@ -206,6 +219,13 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
             var eventId = await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: organizer);
             var ticketTypeId = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId, tenantId: organizer);
             return new Dictionary<string, Guid> { ["{eventId}"] = eventId, ["{id}"] = ticketTypeId };
+        }
+
+        if (path.Contains("/check-ins", StringComparison.Ordinal)
+            || path.Contains("/attendance", StringComparison.Ordinal)
+            || path.Contains("/ticket-lookups", StringComparison.Ordinal))
+        {
+            return new Dictionary<string, Guid> { ["{eventId}"] = await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: organizer) };
         }
 
         if (path.Contains("orders", StringComparison.Ordinal))
@@ -261,6 +281,11 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
         if (path.EndsWith("/pay", StringComparison.Ordinal))
         {
             return new { paymentToken = "tok_sandbox_success" };
+        }
+
+        if (path.EndsWith("/check-ins", StringComparison.Ordinal) || path.EndsWith("/ticket-lookups", StringComparison.Ordinal))
+        {
+            return new { ticketCode = "01HZX3K9M2Q7V8W4R6T5Y0B1CD" };
         }
 
         if (path.Contains("orders", StringComparison.Ordinal))

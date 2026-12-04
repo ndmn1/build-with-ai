@@ -1,5 +1,6 @@
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Audit;
+using Acme.Ticketing.Application.CheckIns;
 using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Application.Identity;
 using Acme.Ticketing.Application.Jobs;
@@ -37,6 +38,13 @@ public static class DependencyInjection
         services.AddSingleton<IValidateOptions<OrdersOptions>, OrdersOptionsValidator>();
         services.AddOptions<IdempotencyOptions>().BindConfiguration(IdempotencyOptions.SectionName).ValidateOnStart();
         services.AddSingleton<IValidateOptions<IdempotencyOptions>, IdempotencyOptionsValidator>();
+
+        // Check-in (feature 006): the write and read services, the typed settings and the counter by result.
+        services.AddScoped<ICheckInService, CheckInService>();
+        services.AddScoped<ICheckInQueryService, CheckInQueryService>();
+        services.AddOptions<CheckInOptions>().BindConfiguration(CheckInOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<CheckInOptions>, CheckInOptionsValidator>();
+        services.AddSingleton<CheckInTelemetry>();
 
         // Background jobs (feature 005): typed, validated settings and the jobs themselves. The hosted services that
         // schedule them live in Infrastructure (research R68).
