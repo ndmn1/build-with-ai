@@ -1,14 +1,19 @@
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Audit;
 using Acme.Ticketing.Application.Events;
+using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.TicketTypes;
 using Acme.Ticketing.Application.Venues;
+using Acme.Ticketing.Infrastructure.Hosting;
+using Acme.Ticketing.Infrastructure.Idempotency;
 using Acme.Ticketing.Infrastructure.Options;
+using Acme.Ticketing.Infrastructure.Payments;
 using Acme.Ticketing.Infrastructure.Persistence;
 using Acme.Ticketing.Infrastructure.Persistence.Interceptors;
 using Acme.Ticketing.Infrastructure.Persistence.Organizers;
 using Acme.Ticketing.Infrastructure.Persistence.Repositories;
 using Acme.Ticketing.Infrastructure.Persistence.Seeding;
+using Acme.Ticketing.Infrastructure.Tickets;
 using Acme.Ticketing.Infrastructure.TimeZones;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -81,6 +86,13 @@ public static class DependencyInjection
         services.AddScoped<ITicketTypeRepository, TicketTypeRepository>();
         services.AddScoped<IOrganizerDirectory, OrganizerDirectory>();
         services.AddScoped<IAuditRecordReader, AuditRecordReader>();
+        services.AddScoped<IOrderRepository, OrderRepository>();
+        services.AddScoped<IIdempotencyStore, EfIdempotencyStore>();
+        services.AddSingleton<ITicketCodeGenerator, RandomTicketCodeGenerator>();
+        services.AddSingleton<IApplicationStopping, HostApplicationStopping>();
+
+        // The payment provider behind IPaymentGateway, with its resilience handler and readiness check (INT-03).
+        services.AddPayments(configuration);
         services.AddScoped<DevDataSeeder>();
 
         services.AddHostedService<DatabaseInitializerHostedService>();

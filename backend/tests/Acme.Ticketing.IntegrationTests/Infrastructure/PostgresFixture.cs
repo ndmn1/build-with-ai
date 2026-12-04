@@ -11,7 +11,9 @@ public sealed class PostgresFixture : IAsyncLifetime
 {
     public const string Image = "postgres:18";
 
-    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder(Image).Build();
+    // The purchase concurrency tests run 200 requests at once, each on its own connection; the default limit of 100 would
+    // make them depend on how many idle pooled connections earlier tests left behind.
+    private readonly PostgreSqlContainer _container = new PostgreSqlBuilder(Image).WithCommand("-c", "max_connections=400").Build();
 
     /// <summary>Set once the container is ready, for class fixtures that the runner creates without arguments.</summary>
     public static PostgresFixture Current { get; private set; } = null!;

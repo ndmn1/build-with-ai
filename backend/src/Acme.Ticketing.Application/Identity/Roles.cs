@@ -12,5 +12,8 @@ public static class Roles
 
     public const string DoorStaff = "door-staff";
 
-    public static IReadOnlyList<string> All { get; } = [OrganizerAdmin, EventManager, DoorStaff];
+    /// <summary>A buyer of tickets: may only place, pay, cancel and see their own orders (FR-322, research R52).</summary>
+    public const string Attendee = "attendee";
+
+    public static IReadOnlyList<string> All { get; } = [OrganizerAdmin, EventManager, DoorStaff, Attendee];
 }

@@ -2,9 +2,11 @@ using System.Reflection;
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Domain.Audit;
 using Acme.Ticketing.Domain.Common;
+using Acme.Ticketing.Domain.Orders;
 using Acme.Ticketing.Domain.Organizers;
 using Acme.Ticketing.Domain.TicketTypes;
 using Acme.Ticketing.Domain.Venues;
+using Acme.Ticketing.Infrastructure.Idempotency;
 using Microsoft.EntityFrameworkCore;
 
 namespace Acme.Ticketing.Infrastructure.Persistence;
@@ -39,6 +41,12 @@ public sealed class TicketingDbContext(DbContextOptions<TicketingDbContext> opti
 
     /// <summary>The current tenant's ticket types; changed only through their event (research R39).</summary>
     public DbSet<TicketType> TicketTypes => Set<TicketType>();
+
+    /// <summary>The current tenant's orders (not deleted), with their lines, payments and tickets (feature 004).</summary>
+    public DbSet<Order> Orders => Set<Order>();
+
+    /// <summary>The current tenant's claimed idempotency keys (research R57).</summary>
+    public DbSet<IdempotencyRecord> IdempotencyRecords => Set<IdempotencyRecord>();
 
     /// <summary>Read per query by the tenant filter, so each context instance uses its own tenant.</summary>
     private Guid CurrentTenantId => tenantContext.TenantId;

@@ -24,6 +24,7 @@ public static class SwaggerSetup
         {
             options.OperationFilter<ProblemDetailsOperationFilter>();
             options.OperationFilter<AuthorizationOperationFilter>();
+            options.OperationFilter<IdempotencyKeyOperationFilter>();
             options.CustomSchemaIds(SchemaId);
             options.SupportNonNullableReferenceTypes();
             options.AddSecurityDefinition(BearerSchemeName, new OpenApiSecurityScheme

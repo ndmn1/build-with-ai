@@ -76,6 +76,7 @@ ADMIN=$(jwt ada organizer-admin $DEFAULT "Ada Lovelace")
 MANAGER=$(jwt max event-manager $DEFAULT "Max Manager")
 DOOR=$(jwt dora door-staff $DEFAULT "Dora Door")
 OTHER=$(jwt bob organizer-admin $SECOND "Bob Other")
+ATTENDEE=$(jwt ada-attendee attendee $DEFAULT "Ada Attendee")   # buys tickets for the default organizer's events
 
 curl -H "Authorization: Bearer $ADMIN" http://localhost:5080/api/v1/events
 ```
@@ -97,15 +98,26 @@ providers name them differently. Email claims are never read.
 Each operation needs one permission; roles grant permissions (several roles give the union; a token
 with no known role can do nothing). The table lives in code only in `RolePermissions`.
 
-| Operation | Permission | `organizer-admin` | `event-manager` | `door-staff` |
-|---|---|---|---|---|
-| `GET /api/v1/events`, `GET /api/v1/events/{id}` | `events:read` | ✓ | ✓ | ✓ |
-| `POST /api/v1/events`, `PUT` / `DELETE /api/v1/events/{id}` | `events:write` | ✓ | ✓ | |
-| `GET /api/v1/venues`, `GET /api/v1/venues/{id}` | `venues:read` | ✓ | ✓ | ✓ |
-| `POST /api/v1/venues`, `PUT` / `DELETE /api/v1/venues/{id}` | `venues:write` | ✓ | ✓ | |
-| `GET /api/v1/events/{eventId}/ticket-types`, `GET …/ticket-types/{id}` | `ticket-types:read` | ✓ | ✓ | ✓ |
-| `POST …/ticket-types`, `PUT` / `DELETE …/ticket-types/{id}` | `ticket-types:write` | ✓ | ✓ | |
-| `GET /api/v1/audit-records` | `audit:read` | ✓ | | |
+| Operation | Permission | `organizer-admin` | `event-manager` | `door-staff` | `attendee` |
+|---|---|---|---|---|---|
+| `GET /api/v1/events`, `GET /api/v1/events/{id}` | `events:read` | ✓ | ✓ | ✓ | |
+| `POST /api/v1/events`, `PUT` / `DELETE /api/v1/events/{id}` | `events:write` | ✓ | ✓ | | |
+| `GET /api/v1/venues`, `GET /api/v1/venues/{id}` | `venues:read` | ✓ | ✓ | ✓ | |
+| `POST /api/v1/venues`, `PUT` / `DELETE /api/v1/venues/{id}` | `venues:write` | ✓ | ✓ | | |
+| `GET /api/v1/events/{eventId}/ticket-types`, `GET …/ticket-types/{id}` | `ticket-types:read` | ✓ | ✓ | ✓ | |
+| `POST …/ticket-types`, `PUT` / `DELETE …/ticket-types/{id}` | `ticket-types:write` | ✓ | ✓ | | |
+| `GET /api/v1/audit-records` | `audit:read` | ✓ | | | |
+| `GET /api/v1/orders`, `GET /api/v1/orders/{orderId}` | `orders:read` | ✓ | ✓ | | |
+| `POST /api/v1/orders/{orderId}/refund` (needs `Idempotency-Key`) | `orders:refund` | ✓ | | | |
+| `POST /api/v1/me/orders` (place), `GET /api/v1/me/orders`, `GET …/me/orders/{orderId}`, `POST …/pay`, `POST …/cancel` | `orders:buy` | | | | ✓ |
+
+The `attendee` role has no feature 001–003 permission and only sees its own orders; another attendee's or organizer's order
+is `404`. Placing, paying and refunding need an `Idempotency-Key` header (1–100 printable characters, new per user action): a
+repeated request gets the stored response with `Idempotency-Replayed: true`, the same key with another body gets `422`, and
+while the first request runs `409`. Placing and paying also count against the `purchase` rate limit. Payments use one-time
+tokens only (no card data); locally the simulated provider accepts the sandbox tokens `tok_sandbox_success`,
+`tok_sandbox_decline_insufficient_funds`, `tok_sandbox_decline_card_declined`, `tok_sandbox_invalid`, `tok_sandbox_slow` and
+`tok_sandbox_unavailable` (`tok_sandbox_slow` really waits longer than the provider timeout before the call fails; see [the provider contract](specs/004-orders-purchase/contracts/payment-provider.md)).
 
 Refusals come in this order: no or invalid token → `401`; over the rate limit → `429`; missing
 permission, or the organizer is unknown or suspended → `403` (before validation, so no `400`);
@@ -204,6 +216,17 @@ service with a message that names the key. Environment variables use `__` as the
 | `Identity:ClockSkewSeconds` | `60` | 0 – 300 | no |
 | `RateLimiting:Authenticated:PermitLimit` / `WindowSeconds` | `100` / `60` | 1 – 100 000 / 1 – 3 600; per signed-in user | no |
 | `RateLimiting:Anonymous:PermitLimit` / `WindowSeconds` | `30` / `60` | 1 – 100 000 / 1 – 3 600; per address, for no or a rejected credential | no |
+| `RateLimiting:Purchase:PermitLimit` / `WindowSeconds` | `10` / `60` | ≥ 1; per signed-in user, on place and pay, on top of the global limit | no |
+| `Orders:HoldMinutes` / `PaymentGraceMinutes` | `15` / `10` | 1 – 120 / 1 – 60; how long an order holds its tickets, and the extra time while a payment outcome is unknown | no |
+| `Orders:MaxTicketsPerOrder` / `MaxDeclinedPayments` | `10` / `5` | 1 – 100 / 1 – 20 | no |
+| `Orders:StalePaymentSeconds` | `60` | 1 – 600 and greater than `Payments:TimeoutSeconds` | no |
+| `Idempotency:RetentionHours` / `LeaseSeconds` | `24` / `120` | 1 – 168 / 1 – 3 600 and greater than `RequestLimits:TimeoutSeconds` + 2 × `Payments:TimeoutSeconds` | no |
+| `Payments:Provider` | `Simulated` in Development and Testing; required elsewhere | `Http` or `Simulated`; `Simulated` is refused outside Development and Testing | no |
+| `Payments:BaseUrl` | — | absolute `https` URL with `Http` (plain `http` only in Development) | no |
+| `Payments:ApiKey` | — | required with `Http` | **yes**: user secrets (`dotnet user-secrets set Payments:ApiKey …`) locally, `Payments__ApiKey` from a secret store when deployed |
+| `Payments:TimeoutSeconds` | `10` | 1 – 30 and less than `RequestLimits:TimeoutSeconds` | no |
+| `Payments:SimulatedSlowDelayMilliseconds` | `Payments:TimeoutSeconds` + 1 s | 0 – 120 000; simulated provider only: how long `tok_sandbox_slow` waits before the call fails | no |
+| `Payments:CircuitBreaker:FailureRatio` / `BreakDurationSeconds` / `MinimumThroughput` / `SamplingDurationSeconds` | `0.5` / `30` / `10` / `30` | ratio in (0, 1]; seconds ≥ 1; throughput ≥ 2 | no |
 | `Cors:AllowedOrigins` | `[]` (no browser origin) | bare `http`/`https` origins (`https://portal.acme.example`, no path or trailing slash), or `*` | no |
 | `Cors:AllowCredentials` | `false` | `true` together with `*` stops startup | no |
 | `Cors:PreflightMaxAgeSeconds` | `600` | 0 – 86 400 | no |
@@ -216,7 +239,7 @@ service with a message that names the key. Environment variables use `__` as the
 | `ForwardedHeaders:Enabled` | `false` | — | no |
 | `ForwardedHeaders:KnownNetworks` | — | valid CIDR; required when `ForwardedHeaders:Enabled` is `true` (only these proxies may set the client address and scheme) | no |
 | `HttpsRedirection:HttpsPort` | — | 1 – 65 535 | no |
-| `Logging:Masking:PropertyNames` | Password, Secret, Token, Authorization, Cookie, Email, Phone, CardNumber | — | no |
+| `Logging:Masking:PropertyNames` | Password, Secret, Token, Authorization, Cookie, Email, Phone, CardNumber, BuyerName, BuyerEmail, PaymentToken | — | no |
 | `Serilog:*` | set in code | overrides allowed | no |
 
 `Tenancy:DefaultTenantId` was removed in feature 002: the organizer now comes from the credential's

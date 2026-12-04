@@ -1,6 +1,8 @@
+using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Identity;
 using Acme.Ticketing.Domain.Common;
 using Acme.Ticketing.Domain.Events;
+using Acme.Ticketing.Domain.Orders;
 using Acme.Ticketing.Domain.Organizers;
 using Acme.Ticketing.Domain.TicketTypes;
 using Acme.Ticketing.Domain.Venues;
@@ -106,6 +108,7 @@ public sealed partial class DevDataSeeder(
 
         var inserted = await SeedEventsAsync(cancellationToken);
         await SeedEventVenuesAndTicketTypesAsync(cancellationToken);
+        await SeedOrdersAsync(cancellationToken);
         return inserted;
     }
 
@@ -274,6 +277,116 @@ public sealed partial class DevDataSeeder(
         }
     }
 
+    /// <summary>
+    /// Feature 004 (FR-329, data-model.md "Sample data"): for each sample event that has not ended and has ticket types, one
+    /// order in each stored status for the sample attendees, plus a 0-total paid order when a free ticket type exists. Orders
+    /// are built through <see cref="Order.Place"/> and the order's own methods (<c>A03</c>) and are idempotent by their request
+    /// key <c>seed-&lt;event&gt;-&lt;status&gt;</c> per attendee, looked up without the retention window, so a re-run adds nothing.
+    /// An order that no longer fits (its event ended or was deleted, or its ticket type lacks tickets) is skipped.
+    /// </summary>
+    private async Task SeedOrdersAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().Use(DefaultOrganizerId);
+        var dbContext = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+        var codes = scope.ServiceProvider.GetRequiredService<ITicketCodeGenerator>();
+
+        var now = clock.GetUtcNow();
+        var events = await dbContext.Set<Event>()
+            .Include(e => e.TicketTypes)
+            .Where(e => SeedEventIds.Contains(e.Id) && e.EndsAt > now)
+            .ToListAsync(cancellationToken);
+        var existingKeys = await dbContext.Orders
+            .Where(o => o.RequestKey.StartsWith("seed-"))
+            .Select(o => o.AttendeeId + "|" + o.RequestKey)
+            .ToListAsync(cancellationToken);
+
+        var added = 0;
+        foreach (var sampleEvent in events)
+        {
+            var type = sampleEvent.TicketTypes.OrderBy(t => t.Price).ThenBy(t => t.Name, StringComparer.Ordinal).LastOrDefault(t => t.Price > 0);
+            if (type is not null)
+            {
+                foreach (var (status, attendee) in new[]
+                {
+                    ("awaiting", FirstAttendee), ("paid", FirstAttendee), ("cancelled", SecondAttendee), ("expired", SecondAttendee), ("refunded", FirstAttendee),
+                })
+                {
+                    var key = $"seed-{sampleEvent.Id:N}-{status}";
+                    if (!existingKeys.Contains($"{attendee}|{key}") && TryBuildSampleOrder(sampleEvent, type, attendee, key, status, now, codes) is { } order)
+                    {
+                        dbContext.Add(order);
+                        added++;
+                    }
+                }
+            }
+
+            var free = sampleEvent.TicketTypes.FirstOrDefault(t => t.Price == 0);
+            var freeKey = $"seed-{sampleEvent.Id:N}-free";
+            if (free is not null && !existingKeys.Contains($"{FirstAttendee}|{freeKey}")
+                && TryBuildSampleOrder(sampleEvent, free, FirstAttendee, freeKey, "paid", now, codes) is { } freeOrder)
+            {
+                dbContext.Add(freeOrder);
+                added++;
+            }
+        }
+
+        if (added > 0)
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+            LogSeededOrders(logger, added, environment.EnvironmentName);
+        }
+    }
+
+    private static Order? TryBuildSampleOrder(Event sampleEvent, TicketType type, string attendee, string key, string status, DateTimeOffset now, ITicketCodeGenerator codes)
+    {
+        try
+        {
+            // An expired order was placed long enough ago for its hold to have ended.
+            var placedAt = status == "expired" ? now.AddHours(-1) : now;
+            var order = Order.Place(
+                sampleEvent,
+                [new OrderLineRequest(type.Id, 2)],
+                attendee == FirstAttendee ? "Ada Attendee" : "Bob Buyer",
+                attendee == FirstAttendee ? "ada@example.com" : "bob@example.com",
+                attendee,
+                key,
+                TicketCounts.None,
+                placedAt,
+                holdMinutes: 15,
+                maxTickets: 10,
+                codes.NewCode);
+            switch (status)
+            {
+                case "paid" when order.Status == OrderStatus.AwaitingPayment:
+                    order.CompletePayment(order.StartPayment(key, now, 10, 5).Id, $"ch_sbx_{Guid.NewGuid():N}", now, codes.NewCode);
+                    break;
+                case "cancelled":
+                    order.Cancel(now);
+                    break;
+                case "expired":
+                    order.Expire(now);
+                    break;
+                case "refunded":
+                    order.CompletePayment(order.StartPayment(key, now, 10, 5).Id, $"ch_sbx_{Guid.NewGuid():N}", now, codes.NewCode);
+                    order.CompleteRefund(order.StartRefund(key, now).Id, $"re_sbx_{Guid.NewGuid():N}", now);
+                    break;
+                default:
+                    break;
+            }
+
+            return order;
+        }
+        catch (Exception ex) when (ex is DomainValidationException or DomainConflictException)
+        {
+            return null;
+        }
+    }
+
+    private const string FirstAttendee = "seed-attendee-1";
+
+    private const string SecondAttendee = "seed-attendee-2";
+
     private static TicketType? TryAddTicketType(Event sampleEvent, string name, decimal price, int quantity, DateTimeOffset now)
     {
         try
@@ -294,6 +407,9 @@ public sealed partial class DevDataSeeder(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded {Count} sample events in {Environment}")]
     private static partial void LogSeeded(ILogger logger, int count, string environment);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Seeded {Count} sample orders in {Environment}")]
+    private static partial void LogSeededOrders(ILogger logger, int count, string environment);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Gave {Venues} sample events a venue and added {TicketTypes} sample ticket types in {Environment}")]
     private static partial void LogSeededTicketTypes(ILogger logger, int venues, int ticketTypes, string environment);

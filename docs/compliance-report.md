@@ -4,12 +4,13 @@ Status of every backend checklist item in [backend-scaffold-checklist.md](../bac
 whose `Applies?` is **Yes** (54 items), as required by `OPS-04`. Each feature updates this report as
 items pass their "How to verify" step.
 
-- **Last updated**: 2026-12-02, feature [003-venues-ticket-types](../specs/003-venues-ticket-types/spec.md)
+- **Last updated**: 2026-12-04, feature [004-orders-purchase](../specs/004-orders-purchase/spec.md)
 - **Evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4, and the GitHub Actions `ci`
   workflow run 46494457777 on `main` at `3252496`, the feature 002 implementation (`build-test`,
   `security` and `image` all successful). The convergence follow-up `c03fca6` (T088, T089: one test
   class and this report) was verified locally. Feature 003 (venues and ticket types) was verified locally;
-  its CI run is recorded when the feature is pushed.
+  its CI run is recorded when the feature is pushed. Feature 004 (orders, idempotency and the payment sandbox) was
+  verified locally; its CI run is recorded when the feature is pushed.
 
 Status values: **Pass** (verified), **Partial** (the part delivered so far is verified; the rest is
 scheduled), **Pending** (scheduled in a later feature).
@@ -18,12 +19,47 @@ scheduled), **Pending** (scheduled in a later feature).
 
 | Status | Count | Items |
 |---|---|---|
-| Pass | 47 | CB-01–08, API-01–09, API-11–15, SEC-01, SEC-02, SEC-05–08, DAT-01–06, OBS-01–06, TST-01–05, DEL-01, DEL-02 |
+| Pass | 49 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-05–08, DAT-01–06, INT-03, OBS-01–06, TST-01–05, DEL-01, DEL-02 |
 | Partial | 2 | DEL-05, OPS-04 |
-| Pending | 5 | API-10, SEC-04, INT-01, INT-03, INT-08 (+ the 422 shape of API-06, feature 004) |
+| Pending | 3 | SEC-04, INT-01, INT-08 |
 
 Not counted: `API-16` (`No`, the API is code-first), Phase 2 deferrals (`SEC-03`, `INT-02`, `INT-04`–`INT-07`)
 and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
+
+## Verification results (feature 004)
+
+| Check | Result |
+|---|---|
+| `dotnet restore --locked-mode` | Pass (lock files regenerated on purpose for `Microsoft.Extensions.Http.Resilience` 10.11.1, Infrastructure only; `Microsoft.Extensions.Options.ConfigurationExtensions` added to Application for `BindConfiguration`) |
+| `dotnet format --verify-no-changes` | Pass (no changes) |
+| `dotnet build -c Release` | Pass, 0 warnings, 0 errors |
+| Unit tests | 459 passed |
+| Architecture tests | 9 passed (new: Polly and the resilience package only in Infrastructure) |
+| Integration tests (PostgreSQL 18 in Testcontainers, `Category!=Performance`) | 943 passed |
+| Line coverage, Domain + Application (gate 80 %) | **95.2 %** (Application 95.7 %, Domain 94.4 %), branch 87.0 % |
+| SC-301 purchase concurrency (`PurchaseConcurrencyTests`) | 50 attendees for 10 tickets: exactly 10 orders; 200 parallel attempts for the last 50 tickets, 50 repetitions: exactly 50 sold or held every time, every refusal the 400 `not-enough-tickets` (never 409 or 500); overlapping ticket types in opposite line order: no deadlock |
+| SC-302 refund race (`AdminOrdersTests.Us5_7`, 20 repetitions) | two administrators at once: one 200, the other 409 or 400, exactly one provider refund |
+| SC-303 payment outcomes (`PayOrderTests`, `HoldExpiryTests`) | decline, invalid token, unavailable then same-key retry, slow then resolved by lookup: one charge in every case; a charge confirmed after the grace end is refunded once with one `order.charge-reversed` record |
+| SC-304 sensitive data (`OrdersCrossCuttingTests.Sc_304`) | no table other than `orders` and `idempotency_records` holds a sandbox token or the buyer email; no log line holds a token or the buyer email |
+| SC-304 card details (`OrdersCrossCuttingTests.Sc_304_card_details_sent_in_a_request_are_stored_and_logged_nowhere`) | a sample card number, security code and expiry date sent in place and pay bodies appear in no column of any table and in no log line |
+| SC-305 tenant isolation (`TenantIsolationTests`, `OrdersCrossCuttingTests.Sc_305`) | B-scoped order and ticket type row locks find nothing and take no lock (an A-scoped lock completes within 2 s); `GetTicketCountsAsync`, `SearchAsync`, `SearchMineAsync` and `CountBlockingEventDeleteAsync` under B ignore A's orders for A's own ticket type and event IDs; the same idempotency key in two organizers is two records and is never replayed across them |
+| SC-306 authentication, permission and ownership (`AuthorizationMatrixTests`) | all 8 new operations: 401, 403 and (another organizer's or attendee's order) 404 |
+| SC-307 audit completeness (`OrderAuditCompletenessTests.Sc_307_*`) | one run of place, decline, pay, refund (twice), cancel (twice), expiry and a free order: exactly one record per action (9 `order` records), each with its amount and currency, the right actor (`system` for expiry) and a correlation ID, and no buyer data; cancel and expiry records now carry `amount` and `currency` (FR-325) |
+| SC-309 ticket in two requests (`OrdersCrossCuttingTests.Sc_309_*`) | place + pay = 2 requests with valid tickets; a free order = 1 request |
+| SC-308 performance, 10 000 orders for one organizer, 200 requests each | place p95 **34.7 ms**, attendee list **9.7 ms**, organizer list **13.3 ms**, filtered list **18.2 ms**, email filter **8.5 ms**, get **10.3 ms** (target < 1 s) |
+| `dotnet ef migrations has-pending-model-changes` | Pass (no changes); `AddOrdersAndPayments` is additive (5 new tables, no existing column changed) |
+
+Known flakiness: across about ten full runs, `PurchaseConcurrencyTests.Sc_301` (before the test container's `max_connections` was
+raised to 400, because 200 simultaneous requests compete with idle pooled connections for PostgreSQL's default 100) and once
+`OrdersCrossCuttingTests.Sc_307` failed intermittently; both passed alone and in every later full run. The SC-307 cause was not
+captured. Convergence task T125: `OrdersCrossCuttingTests` alone passed 25 of 25 runs, so the failure does not depend on the
+test itself. The most likely cause is the same connection pressure as `Sc_301` (it runs right after the 200-request tests in a full
+run, before `max_connections` was raised); that is a reading, not a reproduced result. `Sc_307` is now covered by
+`OrderAuditCompletenessTests`, which has its own factory and clock (no shared state with the concurrency tests) and asserts the
+status of every step, so a future failure names the request that went wrong. The old `Sc_307` passed in both full runs of this implement pass.
+
+Not done in this run: the by-hand quickstart walkthrough (T122) against a local Development instance. Every quickstart
+flow is covered by an automated integration test above, including a ticket in two requests (place, pay) and in one for a free order.
 
 ## Verification results (feature 003)
 
@@ -178,11 +214,11 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | API-03 Docs page with versioning | Pass | `Api/OpenApi/SwaggerSetup.cs`, `ProblemDetailsOperationFilter.cs`, `AuthorizationOperationFilter.cs` (002: `Bearer` applied, 401/403 and the permission per operation), `Options/ApiDocsOptions.cs` | `ApiDocsTests`, `EventsOpenApiTests` (400, 404, 405, 409, 413, 415, 500, 504), `SecurityOpenApiTests` (Bearer on every `/api/v1` operation, 401/403/429 ProblemDetails, `Requires permission: …`), `AuditRecordsOpenApiTests` |
 | API-04 Request validation | Pass | `Api/Infrastructure/ValidationActionFilter.cs`, `Contracts/Events/*Validator`, domain rules in `Event.cs` | `CreateEventTests`, `UpdateEventTests`, `ListEventsTests`, `EventCreateTests`, `EventUpdateTests`; 003: `Contracts/Venues/*Validator`, `Contracts/TicketTypes/*Validator` (country, IANA time zone via `ITimeZoneCatalog`, currency and price decimals via `CurrencyCodes`), rules repeated in `Venue.cs`, `TicketType.cs` and the `Event` aggregate: `CreateVenueTests`, `CreateTicketTypeTests`, `VenueTests`, `TicketTypeTests`, `EventTicketTypeTests`, `CurrencyCodesTests`, `CountryCodesTests` |
 | API-05 Same success format | Pass | `Api/Infrastructure/Envelope.cs`, `EnvelopeResultFilter.cs` | Envelope assertions in every Events test; 003: `PagedResult.Extra` written as `meta` extension data (`meta.ticketsOffered` on the ticket type list): `ListTicketTypesTests`, `TicketTypesOpenApiTests` |
-| API-06 Same error format | Pass | `ProblemDetailsSetup.cs`, `GlobalExceptionHandler.cs`, `ModelBindingProblemFactory.cs`, status code pages (401/403), `Security/RateLimitingSetup.cs` (429) | `ErrorFormatTests` (400, 404, 405, 409, 413, 415, 500, 504); `AuthenticationTests` (401), `TenantIsolationTests` and `RolePermissionTests` (403), `RateLimitingTests` (429): each ProblemDetails with `traceId`, `correlationId` and `no-store`. 422 arrives with 004 |
+| API-06 Same error format | Pass | `ProblemDetailsSetup.cs`, `GlobalExceptionHandler.cs`, `ModelBindingProblemFactory.cs`, status code pages (401/403), `Security/RateLimitingSetup.cs` (429) | `ErrorFormatTests` (400, 404, 405, 409, 413, 415, 500, 504); `AuthenticationTests` (401), `TenantIsolationTests` and `RolePermissionTests` (403), `RateLimitingTests` (429): each ProblemDetails with `traceId`, `correlationId` and `no-store`. 004 adds 402 `payment-declined`, 422 `idempotency-key-reused`, 502 `refund-declined`, 503 `payment-unavailable` and 400 `not-enough-tickets` with `shortages`: `IdempotencyTests`, `PayOrderTests`, `AdminOrdersTests`, `PlaceOrderTests` |
 | API-07 Central error handler | Pass | `GlobalExceptionHandler.cs`, `ErrorResponseLoggingMiddleware.cs` | `ErrorFormatTests` (logged exactly once; Production 500 hides details), `DatabaseOutageTests` |
 | API-08 Mapping between layers | Pass | `Api/Mapping/EventsApiMapper.cs`, `AuditRecordsApiMapper.cs`, `Application/Events/EventMapper.cs`, `Application/Audit/AuditRecordMapper.cs` (Mapperly); command → entity via `Event.Create` / `Update` | `EventsOpenApiTests.Only_http_contract_types_appear_in_the_schemas`, `GetEventTests` (no tenant or deletion fields), `AuditRecordsOpenApiTests` and `ListAuditRecordsTests` (no organizer in audit responses), `AuditRecordServiceTests` |
 | API-09 Pagination, filtering, sorting | Pass | `ListEventsRequest.cs`, `ListAuditRecordsRequest.cs`, `AllowedQueryParametersAttribute.cs`, `EventRepository.SearchAsync`, `AuditRecordReader.SearchAsync` | `ListEventsTests` (including title + start range + sort in one query with the ID tie-break, and `page=2147483647` returning an empty page instead of an overflow), `ListAuditRecordsTests` (fixed order with ID tie-break, filters, range, unknown parameter and `sort` → 400), `PageRequestTests`, `EventServiceListTests`, `EventsPerformanceTests`, `AuditRecordsPerformanceTests`; 003: `ListVenuesRequest.cs` (`name`, `city`, `country`, `sort`), `ListTicketTypesRequest.cs` (`sort`, missing sales starts last/first), `venueId` filter on the event list, `VenueRepository.SearchAsync`, `TicketTypeRepository.SearchAsync`: `ListVenuesTests`, `ListTicketTypesTests`, `EventVenueTests`, `VenuesAndTicketTypesPerformanceTests` |
-| API-10 Idempotency | Pending | — | Feature 004 |
+| API-10 Idempotency | Pass | `Api/Idempotency/IdempotencyMiddleware.cs`, `IdempotentAttribute.cs`, `Infrastructure/Idempotency/EfIdempotencyStore.cs`, `IdempotencyRecord.cs`, `Api/OpenApi/IdempotencyKeyOperationFilter.cs`; ADR 0017 | `IdempotencyTests` (replay byte for byte, stored refusals, 422, concurrent 409, missing or malformed key, other caller and organizer, 409 releases the key, retention with `FakeTimeProvider`, lapsed lease, pay replay and a new token), `OrdersOpenApiTests`, `AdminOrdersTests` (refund key) |
 | API-11 Rate limiting | Pass | `Api/Security/RateLimitingSetup.cs`, `RateLimitingOptions.cs`; `UseRateLimiter()` after the request identity; health `DisableRateLimiting()` | `RateLimitingTests` (per-user and per-address limits, 429 + `Retry-After` ProblemDetails, rejected tokens counted as anonymous, health never limited, no event or audit record on 429), `StartupValidationTests` (8 range cases), quickstart §6 |
 | API-12 CORS | Pass | `Api/Security/CorsSetup.cs`, `CorsOptions.cs`; `UseCors()` before authentication | `CorsTests` (listed and unlisted origins, preflight never 401, limited or logged as an error, empty list, credentials only when configured, `Vary: Origin`), `StartupValidationTests` (`*` with credentials, malformed origins, max age), quickstart §7 |
 | API-13 HTTPS, headers, limits | Pass | `SecurityHeadersMiddleware.cs`, `RequestBodyLimitMiddleware.cs`, request timeouts and HSTS/HTTPS in `UseApi`, forwarded headers from trusted proxies only (`Options/TransportSecurityOptions.cs`), `Options/RequestLimitsOptions.cs` | `SecurityHeadersTests`, `ForwardedHeadersTests`, `ErrorFormatTests` (413 + endpoint override, 504) |
@@ -217,7 +253,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | Item | Status | Implementing files | Covering tests / evidence |
 |---|---|---|---|
 | INT-01 Background worker | Pending | — | Feature 005 |
-| INT-03 External system integration | Pending | Outbound `HttpClient` defaults carry the correlation ID | Payment sandbox, feature 004 |
+| INT-03 External system integration | Pass | `Application/Abstractions/IPaymentGateway.cs`, `Infrastructure/Payments/HttpPaymentGateway.cs` (typed client with `AddResilienceHandler`: total timeout, GET-only retry, circuit breaker), `SimulatedPaymentGateway.cs`, `PaymentsOptions.cs`, `PaymentProviderHealthCheck.cs`; ADR 0019 | `HttpPaymentGatewayTests` against `FakePaymentProviderServer` (mappings, headers, minor units, no POST retry, GET retry, timeout, circuit opens and fails fast, readiness `Degraded` with 200), `OrdersCrossCuttingTests` (simulated provider), `StartupValidationTests` (`Simulated` refused outside Development and Testing, HTTPS, key) |
 | INT-08 Cloud integrations behind interfaces | Pending | Seams described in `docs/architecture.md` | When a cloud adapter is first needed (by 007) |
 
 ### Observability

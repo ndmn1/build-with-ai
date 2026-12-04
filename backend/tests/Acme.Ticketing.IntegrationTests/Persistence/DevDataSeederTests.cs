@@ -49,6 +49,30 @@ public sealed class DevDataSeederTests(ApiFactory factory) : IntegrationTestBase
         }
     }
 
+    /// <summary>Feature 004 (T113, FR-329): sample orders in each stored status, idempotent by request key.</summary>
+    [Fact]
+    public async Task Seeding_adds_sample_orders_in_every_status_with_tickets_and_a_second_run_adds_nothing()
+    {
+        await SeedAsync(Factory);
+        var statuses = await OrderTestHelpers.ScalarAsync<string>(
+            Factory.ConnectionString, "SELECT string_agg(DISTINCT status, ',' ORDER BY status) FROM orders");
+        var orders = await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(*) FROM orders");
+        var tickets = await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(*) FROM tickets");
+        var voidTickets = await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(*) FROM tickets WHERE status = 'void'");
+        var charges = await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(*) FROM payments WHERE kind = 'charge' AND outcome = 'succeeded'");
+
+        await SeedAsync(Factory);
+
+        statuses.ShouldBe("awaiting_payment,cancelled,expired,paid,refunded");
+        orders.ShouldBeGreaterThan(0);
+        tickets.ShouldBeGreaterThan(0);
+        voidTickets.ShouldBeGreaterThan(0);
+        charges.ShouldBeGreaterThan(0);
+        (await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(*) FROM orders")).ShouldBe(orders);
+        (await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(*) FROM tickets")).ShouldBe(tickets);
+        (await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(DISTINCT attendee_id) FROM orders")).ShouldBe(2);
+    }
+
     [Fact]
     public async Task Seeded_events_are_visible_through_the_api()
     {

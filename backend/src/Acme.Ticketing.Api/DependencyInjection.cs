@@ -1,3 +1,4 @@
+using Acme.Ticketing.Api.Idempotency;
 using Acme.Ticketing.Api.Infrastructure;
 using Acme.Ticketing.Api.Middleware;
 using Acme.Ticketing.Api.Observability;
@@ -5,6 +6,7 @@ using Acme.Ticketing.Api.OpenApi;
 using Acme.Ticketing.Api.Options;
 using Acme.Ticketing.Api.Security;
 using Acme.Ticketing.Application.Abstractions;
+using Acme.Ticketing.Application.Orders;
 using Asp.Versioning;
 using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics;
@@ -88,6 +90,7 @@ public static class DependencyInjection
         services.AddOptions<KestrelServerOptions>()
             .Configure<IOptions<RequestLimitsOptions>>((kestrel, limits) =>
                 kestrel.Limits.MaxRequestBodySize = limits.Value.MaxRequestBodySizeBytes);
+        services.AddSingleton<IValidateOptions<IdempotencyOptions>, TimeoutOrderValidator>();
         services.AddRequestTimeouts();
         services.AddOptions<RequestTimeoutOptions>()
             .Configure<IOptions<RequestLimitsOptions>>((timeouts, limits) => timeouts.DefaultPolicy = new RequestTimeoutPolicy
@@ -172,6 +175,9 @@ public static class DependencyInjection
         app.UseMiddleware<RequestBodyLimitMiddleware>();
         app.UseRequestTimeouts();
         app.UseAuthorization();
+
+        // After authorization, so 401, 403 and 429 never use up an Idempotency-Key (research R57).
+        app.UseMiddleware<IdempotencyMiddleware>();
 
         app.MapHealthChecks("/health/live", new HealthCheckOptions
         {

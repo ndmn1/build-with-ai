@@ -1,8 +1,10 @@
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Common;
 using Acme.Ticketing.Application.Events;
+using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.Venues;
 using Acme.Ticketing.Domain.Events;
+using Acme.Ticketing.Domain.Orders;
 
 namespace Acme.Ticketing.Application.TicketTypes;
 
@@ -24,12 +26,15 @@ public interface ITicketTypeService
 /// Ticket types are reached only through their event (FR-213): an event that is unknown, deleted or another
 /// organizer's gives 404 for every operation, and so does a ticket type addressed through another event. Writes go
 /// through the <see cref="Event"/> aggregate, which enforces every rule that spans the event's ticket types; the
-/// event entry is never marked changed, so its version stays put (FR-213, research R39).
+/// event entry is never marked changed, so its version stays put (FR-213, research R39). Responses carry the tickets sold,
+/// held and available, counted from orders; updates and deletes count them inside the event lock, which purchases take
+/// <c>FOR SHARE</c>, so the FR-321 rules see a stable number (feature 004 research R55, R62).
 /// </summary>
 public sealed class TicketTypeService(
     IEventRepository events,
     IVenueRepository venues,
     ITicketTypeRepository ticketTypes,
+    IOrderRepository orders,
     IUnitOfWork unitOfWork,
     TimeProvider clock) : ITicketTypeService
 {
@@ -57,7 +62,7 @@ public sealed class TicketTypeService(
                     command.SalesEndsAt,
                     clock.GetUtcNow());
                 await unitOfWork.SaveChangesAsync(ct);
-                return created.ToResponse();
+                return created.ToResponse(TicketCounts.None);
             },
             cancellationToken);
     }
@@ -66,7 +71,8 @@ public sealed class TicketTypeService(
     {
         await EnsureEventExistsAsync(eventId, cancellationToken);
         var ticketType = await ticketTypes.GetAsync(eventId, id, cancellationToken) ?? throw NotFoundException.For(Resource, id);
-        return ticketType.ToResponse();
+        var counts = await orders.GetTicketCountsAsync([id], clock.GetUtcNow(), cancellationToken);
+        return ticketType.ToResponse(counts);
     }
 
     public async Task<PagedResult<TicketTypeResponse>> ListAsync(ListTicketTypesQuery query, CancellationToken cancellationToken)
@@ -75,8 +81,11 @@ public sealed class TicketTypeService(
 
         await EnsureEventExistsAsync(query.EventId, cancellationToken);
         var (items, totalCount, ticketsOffered) = await ticketTypes.SearchAsync(query, cancellationToken);
+        var counts = items.Count == 0
+            ? TicketCounts.None
+            : await orders.GetTicketCountsAsync([.. items.Select(t => t.Id)], clock.GetUtcNow(), cancellationToken);
         return new PagedResult<TicketTypeResponse>(
-            [.. items.Select(t => t.ToResponse())],
+            [.. items.Select(t => t.ToResponse(counts))],
             query.Page,
             query.PageSize,
             totalCount,
@@ -101,6 +110,8 @@ public sealed class TicketTypeService(
                     throw ConflictException.ConcurrentChange(Resource);
                 }
 
+                var now = clock.GetUtcNow();
+                var counts = await orders.GetTicketCountsAsync([command.Id], now, ct);
                 var updated = owner.UpdateTicketType(
                     command.Id,
                     command.Name,
@@ -110,10 +121,11 @@ public sealed class TicketTypeService(
                     command.Quantity,
                     command.SalesStartsAt,
                     command.SalesEndsAt,
-                    clock.GetUtcNow()) ?? throw NotFoundException.For(Resource, command.Id);
+                    now,
+                    counts.SoldOrHeldOf(command.Id)) ?? throw NotFoundException.For(Resource, command.Id);
                 ticketTypes.MarkUpdated(updated);
                 await unitOfWork.SaveChangesAsync(ct);
-                return updated.ToResponse();
+                return updated.ToResponse(counts);
             },
             cancellationToken);
     }
@@ -123,7 +135,11 @@ public sealed class TicketTypeService(
             async ct =>
             {
                 var owner = await LockAndLoadEventAsync(eventId, ct);
-                if (!owner.RemoveTicketType(id, clock.GetUtcNow()))
+                var now = clock.GetUtcNow();
+                var soldOrHeld = owner.TicketTypes.Any(t => t.Id == id)
+                    ? (await orders.GetTicketCountsAsync([id], now, ct)).SoldOrHeldOf(id)
+                    : 0;
+                if (!owner.RemoveTicketType(id, now, soldOrHeld))
                 {
                     throw NotFoundException.For(Resource, id);
                 }
@@ -139,7 +155,7 @@ public sealed class TicketTypeService(
     /// </summary>
     private async Task<Event> LockAndLoadEventAsync(Guid eventId, CancellationToken cancellationToken)
     {
-        var locked = await events.LockAsync(eventId, cancellationToken) ?? throw NotFoundException.For(EventResource, eventId);
+        var locked = await events.LockAsync(eventId, forShare: false, cancellationToken) ?? throw NotFoundException.For(EventResource, eventId);
         if (locked.VenueId is { } venueId)
         {
             await venues.LockAsync(venueId, exclusive: false, cancellationToken);

@@ -29,6 +29,10 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
 
     public const string DuplicateTicketTypeNameMessage = "This event already has a ticket type with this name.";
 
+    public const string SoldCurrencyMessage = "Tickets of this type have been sold; the currency can't change.";
+
+    public const string SoldDeleteMessage = "Tickets of this type have been sold; it can't be deleted.";
+
     private readonly List<TicketType> _ticketTypes = [];
 
     private Event()
@@ -157,8 +161,9 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
 
     /// <summary>
     /// Replaces every field of one ticket type, with the same rules as <see cref="AddTicketType"/> except the limit;
-    /// the edited ticket type's current quantity and name don't count against it. Returns <see langword="null"/> when
-    /// the event has no ticket type <paramref name="ticketTypeId"/>.
+    /// the edited ticket type's current quantity and name don't count against it. With <paramref name="soldOrHeld"/>
+    /// tickets sold or held, the quantity can't go below that number and the currency can't change (FR-321). Returns
+    /// <see langword="null"/> when the event has no ticket type <paramref name="ticketTypeId"/>.
     /// </summary>
     public TicketType? UpdateTicketType(
         Guid ticketTypeId,
@@ -169,7 +174,8 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
         int quantity,
         DateTimeOffset? salesStartsAt,
         DateTimeOffset? salesEndsAt,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        int soldOrHeld = 0)
     {
         var existing = _ticketTypes.Find(t => t.Id == ticketTypeId);
         if (existing is null)
@@ -179,6 +185,18 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
 
         EnsureNotEnded(now);
         var values = TicketType.Validate(name, description, price, currency, quantity, salesStartsAt, salesEndsAt);
+        if (values.Quantity < soldOrHeld)
+        {
+            throw new DomainValidationException(
+                TicketType.Fields.Quantity,
+                $"{soldOrHeld} tickets of this type have been sold or are held; the quantity can't be lower.");
+        }
+
+        if (soldOrHeld > 0 && !string.Equals(values.Currency, existing.Currency, StringComparison.Ordinal))
+        {
+            throw new DomainValidationException(TicketType.Fields.Currency, SoldCurrencyMessage);
+        }
+
         CheckEventRules(values, editing: existing);
 
         existing.Apply(values);
@@ -186,10 +204,11 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
     }
 
     /// <summary>
-    /// Removes one ticket type, unless the event has ended. Returns <see langword="false"/> when the event has no
-    /// ticket type <paramref name="ticketTypeId"/>. Persistence deletes the removed ticket type.
+    /// Removes one ticket type, unless the event has ended or <paramref name="soldOrHeld"/> of its tickets are sold or
+    /// held (FR-321). Returns <see langword="false"/> when the event has no ticket type <paramref name="ticketTypeId"/>.
+    /// Persistence deletes the removed ticket type; the order lines that named it keep its name and price.
     /// </summary>
-    public bool RemoveTicketType(Guid ticketTypeId, DateTimeOffset now)
+    public bool RemoveTicketType(Guid ticketTypeId, DateTimeOffset now, int soldOrHeld = 0)
     {
         var existing = _ticketTypes.Find(t => t.Id == ticketTypeId);
         if (existing is null)
@@ -198,6 +217,11 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
         }
 
         EnsureNotEnded(now);
+        if (soldOrHeld > 0)
+        {
+            throw new DomainValidationException(Fields.Id, SoldDeleteMessage);
+        }
+
         _ticketTypes.Remove(existing);
         return true;
     }
@@ -302,5 +326,6 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
         public const string EndsAt = "endsAt";
         public const string VenueId = "venueId";
         public const string EventId = "eventId";
+        public const string Id = "id";
     }
 }

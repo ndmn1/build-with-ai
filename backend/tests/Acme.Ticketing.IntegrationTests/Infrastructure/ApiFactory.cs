@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Headers;
+using Acme.Ticketing.Infrastructure.Payments;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -32,6 +33,9 @@ public class ApiFactory : WebApplicationFactory<Program>
     /// <summary>The placeholder identity provider of hosts outside Development and Testing. Never contacted.</summary>
     public const string PlaceholderAuthority = "https://identity.test.invalid/realms/acme";
 
+    /// <summary>The placeholder payment provider of hosts outside Development and Testing. Never contacted.</summary>
+    public const string PlaceholderPaymentsUrl = "https://payments.test.invalid/";
+
     private const string BearerSection = "Authentication:Schemes:Bearer";
 
     private readonly ApiFactoryOptions _options;
@@ -57,6 +61,9 @@ public class ApiFactory : WebApplicationFactory<Program>
     public InMemoryLogSink Logs { get; } = new();
 
     public string EnvironmentName => _options.Environment;
+
+    /// <summary>The in-memory sandbox provider the app uses in Testing: script outcomes and read recorded calls (T057).</summary>
+    public SimulatedPaymentGateway Payments => Services.GetRequiredService<SimulatedPaymentGateway>();
 
     /// <summary>Development and Testing accept local signing keys from settings; other environments don't.</summary>
     private bool AllowsLocalKeys => _options.Environment is "Development" or "Testing";
@@ -87,6 +94,10 @@ public class ApiFactory : WebApplicationFactory<Program>
                 // Ordinary tests never hit the rate limits; RateLimitingTests set small ones.
                 ["RateLimiting:Authenticated:PermitLimit"] = "100000",
                 ["RateLimiting:Anonymous:PermitLimit"] = "100000",
+                ["RateLimiting:Purchase:PermitLimit"] = "100000",
+
+                // The slow sandbox token really delays in Development; ordinary tests only need it to fail the call.
+                ["Payments:SimulatedSlowDelayMilliseconds"] = "0",
             };
             if (AllowsLocalKeys)
             {
@@ -97,6 +108,11 @@ public class ApiFactory : WebApplicationFactory<Program>
             else
             {
                 settings[$"{BearerSection}:Authority"] = PlaceholderAuthority;
+
+                // The simulated provider is refused outside Development and Testing; this placeholder is never called.
+                settings["Payments:Provider"] = "Http";
+                settings["Payments:BaseUrl"] = PlaceholderPaymentsUrl;
+                settings["Payments:ApiKey"] = "placeholder-test-key";
             }
 
             foreach (var (key, value) in _options.Settings)
@@ -159,6 +175,7 @@ public class ApiFactory : WebApplicationFactory<Program>
             await origin.ExecuteNonQueryAsync();
         }
 
+        Payments.Reset();
         await TestData.InsertOrganizerAsync(ConnectionString, TestData.OrganizerA, "Default organizer");
         await TestData.InsertOrganizerAsync(ConnectionString, TestData.OrganizerB, "Organizer B");
     }

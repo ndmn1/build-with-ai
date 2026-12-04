@@ -1,0 +1,48 @@
+using Acme.Ticketing.Application.Orders;
+using Microsoft.Extensions.Options;
+
+namespace Acme.Ticketing.Api.Options;
+
+/// <summary>
+/// The order the request timings must keep (plan.md "Key design notes" request timing, CB-04):
+/// <c>Payments:TimeoutSeconds</c> &lt; <c>RequestLimits:TimeoutSeconds</c>, <c>Payments:TimeoutSeconds</c> &lt;
+/// <c>Orders:StalePaymentSeconds</c>, and <c>Idempotency:LeaseSeconds</c> &gt; <c>RequestLimits:TimeoutSeconds</c> + 2 ×
+/// <c>Payments:TimeoutSeconds</c>, so a claim can't lapse while its request still runs (a request makes at most two provider
+/// calls, which don't stop when the client disconnects) and a pending attempt is only treated as stale after its call must
+/// have ended. <c>Payments:TimeoutSeconds</c> is read from configuration (default 10): its options type is Infrastructure's,
+/// which the Api may only reach from <c>Program</c>.
+/// </summary>
+public sealed class TimeoutOrderValidator(
+    IOptions<RequestLimitsOptions> requestLimits,
+    IOptions<OrdersOptions> orders,
+    IConfiguration configuration) : IValidateOptions<IdempotencyOptions>
+{
+    public const int DefaultPaymentsTimeoutSeconds = 10;
+
+    public ValidateOptionsResult Validate(string? name, IdempotencyOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        var requestTimeout = requestLimits.Value.TimeoutSeconds;
+        var paymentsTimeout = configuration.GetValue("Payments:TimeoutSeconds", DefaultPaymentsTimeoutSeconds);
+        var failures = new List<string>();
+
+        if (paymentsTimeout >= requestTimeout)
+        {
+            failures.Add($"Payments:TimeoutSeconds ({paymentsTimeout}) must be less than RequestLimits:TimeoutSeconds ({requestTimeout}).");
+        }
+
+        if (orders.Value.StalePaymentSeconds <= paymentsTimeout)
+        {
+            failures.Add($"Orders:StalePaymentSeconds ({orders.Value.StalePaymentSeconds}) must be greater than Payments:TimeoutSeconds ({paymentsTimeout}).");
+        }
+
+        var minimumLease = requestTimeout + (2 * paymentsTimeout);
+        if (options.LeaseSeconds <= minimumLease)
+        {
+            failures.Add(
+                $"Idempotency:LeaseSeconds ({options.LeaseSeconds}) must be greater than RequestLimits:TimeoutSeconds + 2 × Payments:TimeoutSeconds ({minimumLease}).");
+        }
+
+        return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
+    }
+}

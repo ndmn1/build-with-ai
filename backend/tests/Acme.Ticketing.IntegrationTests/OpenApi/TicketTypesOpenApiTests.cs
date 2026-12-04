@@ -92,7 +92,7 @@ public sealed class TicketTypesOpenApiTests(ApiFactory factory) : IntegrationTes
         Schema("CreateTicketTypeRequest")["properties"]!["price"]!["type"]!.ToJsonString().ShouldContain("number");
         response["properties"]!.AsObject().Select(p => p.Key).ShouldBe(
             ["id", "eventId", "name", "description", "price", "currency", "quantity", "salesStartsAt", "salesEndsAt",
-             "version", "createdAt", "createdBy", "updatedAt", "updatedBy"],
+             "version", "createdAt", "createdBy", "updatedAt", "updatedBy", "ticketsSold", "ticketsHeld", "ticketsAvailable"],
             ignoreOrder: true);
         response.ToJsonString().ShouldNotContain("tenant", Case.Insensitive);
         _document["components"]!["schemas"]!.AsObject().Select(s => s.Key).ShouldNotContain("TicketType");

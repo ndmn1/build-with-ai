@@ -20,6 +20,15 @@ public static class Permissions
 
     public const string TicketTypesWrite = "ticket-types:write";
 
+    /// <summary>Place, pay, cancel and see one's own orders (<c>/api/v1/me/orders</c>).</summary>
+    public const string OrdersBuy = "orders:buy";
+
+    /// <summary>See the organizer's orders (<c>/api/v1/orders</c>).</summary>
+    public const string OrdersRead = "orders:read";
+
+    /// <summary>Refund the organizer's paid orders.</summary>
+    public const string OrdersRefund = "orders:refund";
+
     public static IReadOnlyList<string> All { get; } =
-        [EventsRead, EventsWrite, AuditRead, VenuesRead, VenuesWrite, TicketTypesRead, TicketTypesWrite];
+        [EventsRead, EventsWrite, AuditRead, VenuesRead, VenuesWrite, TicketTypesRead, TicketTypesWrite, OrdersBuy, OrdersRead, OrdersRefund];
 }

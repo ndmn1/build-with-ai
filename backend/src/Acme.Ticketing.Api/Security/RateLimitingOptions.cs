@@ -14,6 +14,9 @@ public sealed class RateLimitingOptions
     public RateLimitWindow Authenticated { get; set; } = new() { PermitLimit = 100, WindowSeconds = 60 };
 
     public RateLimitWindow Anonymous { get; set; } = new() { PermitLimit = 30, WindowSeconds = 60 };
+
+    /// <summary>The <c>purchase</c> policy on placing and paying orders, per signed-in user, on top of the global limit (FR-324).</summary>
+    public RateLimitWindow Purchase { get; set; } = new() { PermitLimit = 10, WindowSeconds = 60 };
 }
 
 /// <summary>At most <see cref="PermitLimit"/> requests per <see cref="WindowSeconds"/>.</summary>
@@ -36,6 +39,7 @@ public sealed class RateLimitingOptionsValidator : IValidateOptions<RateLimiting
         var failures = new List<string>();
         Check(options.Authenticated, nameof(RateLimitingOptions.Authenticated), failures);
         Check(options.Anonymous, nameof(RateLimitingOptions.Anonymous), failures);
+        Check(options.Purchase, nameof(RateLimitingOptions.Purchase), failures);
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 

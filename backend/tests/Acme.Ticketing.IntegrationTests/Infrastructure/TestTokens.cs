@@ -22,6 +22,8 @@ public static class TestTokens
 
     public const string DoorStaff = "door-staff";
 
+    public const string AttendeeRole = "attendee";
+
     private static readonly byte[] KeyBytes = SHA256.HashData(Encoding.UTF8.GetBytes("acme-ticketing integration test signing key"));
 
     private static readonly byte[] OtherKeyBytes = SHA256.HashData(Encoding.UTF8.GetBytes("a key the service does not trust"));
@@ -36,6 +38,12 @@ public static class TestTokens
     /// <summary>A valid token for one user of one organizer.</summary>
     public static string For(string userId, Guid tenantId, IEnumerable<string> roles, string? displayName = null) =>
         Create(new TokenSpec { UserId = userId, TenantIds = [tenantId.ToString()], Roles = [.. roles], DisplayName = displayName });
+
+    /// <summary>
+    /// A valid token for attendee number <paramref name="n"/> (subject <c>attendee-&lt;n&gt;</c>, role <c>attendee</c>) of
+    /// <paramref name="tenantId"/>, so a test can create any number of distinct buyers.
+    /// </summary>
+    public static string Attendee(int n, Guid tenantId) => For($"attendee-{n}", tenantId, [AttendeeRole], $"Attendee {n}");
 
     /// <summary>A token built from <paramref name="spec"/>, which can break any rule on purpose.</summary>
     public static string Create(TokenSpec spec)

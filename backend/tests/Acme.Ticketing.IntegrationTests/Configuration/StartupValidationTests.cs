@@ -27,6 +27,33 @@ public sealed class StartupValidationTests
     [InlineData("RateLimiting:Anonymous:PermitLimit", "100001", "RateLimiting:Anonymous:PermitLimit")]
     [InlineData("RateLimiting:Anonymous:WindowSeconds", "0", "RateLimiting:Anonymous:WindowSeconds")]
     [InlineData("RateLimiting:Anonymous:WindowSeconds", "3601", "RateLimiting:Anonymous:WindowSeconds")]
+    [InlineData("Orders:HoldMinutes", "0", "Orders:HoldMinutes")]
+    [InlineData("Orders:HoldMinutes", "121", "Orders:HoldMinutes")]
+    [InlineData("Orders:PaymentGraceMinutes", "0", "Orders:PaymentGraceMinutes")]
+    [InlineData("Orders:PaymentGraceMinutes", "61", "Orders:PaymentGraceMinutes")]
+    [InlineData("Orders:MaxTicketsPerOrder", "0", "Orders:MaxTicketsPerOrder")]
+    [InlineData("Orders:MaxTicketsPerOrder", "101", "Orders:MaxTicketsPerOrder")]
+    [InlineData("Orders:MaxDeclinedPayments", "0", "Orders:MaxDeclinedPayments")]
+    [InlineData("Orders:MaxDeclinedPayments", "21", "Orders:MaxDeclinedPayments")]
+    [InlineData("Orders:StalePaymentSeconds", "0", "Orders:StalePaymentSeconds")]
+    [InlineData("Orders:StalePaymentSeconds", "601", "Orders:StalePaymentSeconds")]
+    [InlineData("Idempotency:RetentionHours", "0", "Idempotency:RetentionHours")]
+    [InlineData("Idempotency:RetentionHours", "169", "Idempotency:RetentionHours")]
+    [InlineData("Idempotency:LeaseSeconds", "0", "Idempotency:LeaseSeconds")]
+    [InlineData("Idempotency:LeaseSeconds", "3601", "Idempotency:LeaseSeconds")]
+    [InlineData("Idempotency:LeaseSeconds", "30", "Idempotency:LeaseSeconds")]
+    [InlineData("Idempotency:LeaseSeconds", "50", "Idempotency:LeaseSeconds")]
+    [InlineData("RateLimiting:Purchase:PermitLimit", "0", "RateLimiting:Purchase:PermitLimit")]
+    [InlineData("RateLimiting:Purchase:WindowSeconds", "0", "RateLimiting:Purchase:WindowSeconds")]
+    [InlineData("Payments:Provider", "Bogus", "Payments:Provider")]
+    [InlineData("Payments:Provider", "1", "Payments:Provider")]
+    [InlineData("Payments:Provider", "Http", "Payments:BaseUrl")]
+    [InlineData("Payments:TimeoutSeconds", "0", "Payments:TimeoutSeconds")]
+    [InlineData("Payments:TimeoutSeconds", "31", "Payments:TimeoutSeconds")]
+    [InlineData("Payments:TimeoutSeconds", "30", "Payments:TimeoutSeconds")]
+    [InlineData("Orders:StalePaymentSeconds", "10", "Orders:StalePaymentSeconds")]
+    [InlineData("Payments:CircuitBreaker:FailureRatio", "0", "Payments:CircuitBreaker:FailureRatio")]
+    [InlineData("Payments:CircuitBreaker:BreakDurationSeconds", "0", "Payments:CircuitBreaker:BreakDurationSeconds")]
     public void Startup_fails_naming_the_invalid_setting(string key, string value, string expectedKeyInMessage)
     {
         var failure = StartupFailure(new ApiFactoryOptions
@@ -54,6 +81,12 @@ public sealed class StartupValidationTests
     [InlineData("Testing", "Identity:Claims:Roles", "", "Identity:Claims:Roles")]
     [InlineData("Testing", "Identity:ClockSkewSeconds", "-1", "Identity:ClockSkewSeconds")]
     [InlineData("Testing", "Identity:ClockSkewSeconds", "301", "Identity:ClockSkewSeconds")]
+    [InlineData("Production", "Payments:Provider", "Simulated", "Payments:Provider")]
+    [InlineData("Staging", "Payments:Provider", "Simulated", "Payments:Provider")]
+    [InlineData("Production", "Payments:Provider", "", "Payments:Provider")]
+    [InlineData("Production", "Payments:BaseUrl", "", "Payments:BaseUrl")]
+    [InlineData("Production", "Payments:BaseUrl", "http://payments.example.com/", "Payments:BaseUrl")]
+    [InlineData("Production", "Payments:ApiKey", "", "Payments:ApiKey")]
     public void Startup_fails_naming_an_invalid_authentication_setting(string environment, string key, string value, string expectedKeyInMessage)
     {
         var failure = StartupFailure(new ApiFactoryOptions
@@ -176,6 +209,106 @@ public sealed class StartupValidationTests
         });
 
         failure.Message.ShouldContain("Database:ApplyMigrationsOnStartup");
+    }
+
+    /// <summary>
+    /// Feature 004 (T067): the request timings, the request with a lease that can't lapse during its two provider calls,
+    /// and HTTP for the provider only in Development.
+    /// </summary>
+    [Fact]
+    public void A_lease_that_could_lapse_during_two_provider_calls_fails_naming_it()
+    {
+        var failure = StartupFailure(new ApiFactoryOptions
+        {
+            Settings = new Dictionary<string, string?>
+            {
+                ["RequestLimits:TimeoutSeconds"] = "30",
+                ["Payments:TimeoutSeconds"] = "10",
+                ["Idempotency:LeaseSeconds"] = "50",
+            },
+        });
+
+        failure.Message.ShouldContain("Idempotency:LeaseSeconds");
+    }
+
+    /// <summary>T129: <c>Payments:TimeoutSeconds</c> must stay strictly below <c>RequestLimits:TimeoutSeconds</c>.</summary>
+    [Theory]
+    [InlineData("20", "20", false)]
+    [InlineData("20", "25", false)]
+    [InlineData("20", "19", true)]
+    public void The_payments_timeout_must_be_less_than_the_request_timeout(string requestTimeout, string paymentsTimeout, bool valid)
+    {
+        var options = new ApiFactoryOptions
+        {
+            Settings = new Dictionary<string, string?>
+            {
+                ["RequestLimits:TimeoutSeconds"] = requestTimeout,
+                ["Payments:TimeoutSeconds"] = paymentsTimeout,
+            },
+        };
+
+        AssertTimingOutcome(options, valid, "Payments:TimeoutSeconds (" + paymentsTimeout + ") must be less than RequestLimits:TimeoutSeconds");
+    }
+
+    /// <summary>T129: <c>Orders:StalePaymentSeconds</c> must stay strictly above <c>Payments:TimeoutSeconds</c>.</summary>
+    [Theory]
+    [InlineData("10", "10", false)]
+    [InlineData("10", "5", false)]
+    [InlineData("10", "11", true)]
+    public void The_stale_payment_window_must_be_greater_than_the_payments_timeout(string paymentsTimeout, string stalePaymentSeconds, bool valid)
+    {
+        var options = new ApiFactoryOptions
+        {
+            Settings = new Dictionary<string, string?>
+            {
+                ["Payments:TimeoutSeconds"] = paymentsTimeout,
+                ["Orders:StalePaymentSeconds"] = stalePaymentSeconds,
+            },
+        };
+
+        AssertTimingOutcome(options, valid, "Orders:StalePaymentSeconds (" + stalePaymentSeconds + ") must be greater than Payments:TimeoutSeconds");
+    }
+
+    private static void AssertTimingOutcome(ApiFactoryOptions options, bool valid, string expectedMessage)
+    {
+        if (valid)
+        {
+            using var accepted = new ApiFactory(options);
+            accepted.CreateClient().Dispose();
+            return;
+        }
+
+        StartupFailure(options).Message.ShouldContain(expectedMessage);
+    }
+
+    [Fact]
+    public void An_http_provider_url_is_accepted_in_development_and_https_with_a_key_everywhere()
+    {
+        using (var development = new ApiFactory(new ApiFactoryOptions
+        {
+            Environment = "Development",
+            Settings = new Dictionary<string, string?>
+            {
+                ["Payments:Provider"] = "Http",
+                ["Payments:BaseUrl"] = "http://localhost:5099/",
+                ["Payments:ApiKey"] = "dev-key",
+            },
+        }))
+        {
+            development.CreateClient().Dispose();
+        }
+
+        using var production = new ApiFactory(new ApiFactoryOptions
+        {
+            Environment = "Production",
+            Settings = new Dictionary<string, string?>
+            {
+                ["Payments:Provider"] = "Http",
+                ["Payments:BaseUrl"] = "https://sandbox.payments.example.com/",
+                ["Payments:ApiKey"] = "prod-key",
+            },
+        });
+        production.CreateClient().Dispose();
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Acme.Ticketing.Application.Abstractions;
+using Acme.Ticketing.Application.Identity;
 using Acme.Ticketing.Domain.Audit;
 using Acme.Ticketing.Domain.Common;
 using Microsoft.EntityFrameworkCore;
@@ -14,7 +15,8 @@ namespace Acme.Ticketing.Infrastructure.Persistence.Interceptors;
 /// save, so the change and its record commit or fail together in one transaction (SEC-07, FR-114, FR-115;
 /// research R29). Registered first, before soft delete turns a delete into an update and before tenant and
 /// version stamping, which then stamp the new records like any other insert. It also refuses any update or
-/// delete of an audit record before SQL is sent, in front of the database triggers (FR-116, research R30).
+/// delete of an audit record before SQL is sent, in front of the database triggers (FR-116, research R30). Entities that
+/// implement <see cref="IRecordsAuditEvents"/> get one record per pending entry instead (feature 004 research R64).
 /// </summary>
 public sealed class AuditTrailInterceptor(ICurrentUser currentUser, TimeProvider clock, ICorrelationContext correlation)
     : SaveChangesInterceptor
@@ -83,8 +85,31 @@ public sealed class AuditTrailInterceptor(ICurrentUser currentUser, TimeProvider
             }
         }
 
+        // Entities that name their own audited actions (feature 004 research R64): one record per pending entry, in the
+        // same save, with the system as actor where the entry says so (order.expired, order.charge-reversed).
+        foreach (var entry in context.ChangeTracker.Entries<IRecordsAuditEvents>().Where(e => e.State != EntityState.Detached))
+        {
+            var source = entry.Entity;
+            var itemId = (Guid)entry.Property(nameof(Entity.Id)).CurrentValue!;
+            foreach (var pending in source.PendingAuditEntries)
+            {
+                records.Add(AuditRecord.Create(
+                    pending.BySystem ? CurrentUser.SystemUserId : currentUser.UserId,
+                    pending.BySystem ? null : currentUser.DisplayName,
+                    pending.Action,
+                    source.AuditItemType,
+                    itemId,
+                    clock.GetUtcNow(),
+                    correlation.CorrelationId,
+                    pending.Changes));
+            }
+
+            source.ClearPendingAuditEntries();
+        }
+
         context.AddRange(records);
     }
+
 
     private AuditRecord Record(EntityEntry<IAuditable> entry, string verb, IReadOnlyList<AuditChange> changes)
     {

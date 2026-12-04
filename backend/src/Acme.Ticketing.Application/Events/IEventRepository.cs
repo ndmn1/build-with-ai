@@ -13,12 +13,14 @@ public interface IEventRepository : IRepository<Event>
     Task<(IReadOnlyList<Event> Items, int TotalCount)> SearchAsync(ListEventsQuery query, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Locks the current organizer's event <paramref name="eventId"/> (not deleted) for change until the transaction
-    /// ends and returns the locked row's venue ID, or <see langword="null"/> (and locks nothing) when there is no such
-    /// event. Must run inside <see cref="IUnitOfWork.ExecuteInTransactionAsync(Func{CancellationToken, Task}, CancellationToken)"/>,
-    /// before anything about the event is loaded (research R40).
+    /// Locks the current organizer's event <paramref name="eventId"/> (not deleted) until the transaction ends and returns
+    /// the locked row's venue ID, or <see langword="null"/> (and locks nothing) when there is no such event. Must run inside
+    /// <see cref="IUnitOfWork.ExecuteInTransactionAsync(Func{CancellationToken, Task}, CancellationToken)"/>, before anything
+    /// about the event is loaded (research R40). <paramref name="forShare"/> takes it <c>FOR SHARE</c> (purchases and payment
+    /// starts, which may run side by side); otherwise <c>FOR UPDATE</c> (ticket type writes, event updates and deletes),
+    /// which waits for them and blocks them (feature 004 research R55, R62).
     /// </summary>
-    Task<EventLock?> LockAsync(Guid eventId, CancellationToken cancellationToken);
+    Task<EventLock?> LockAsync(Guid eventId, bool forShare, CancellationToken cancellationToken);
 
     /// <summary>
     /// The event with its venue and ticket types, tracked for change. Call it only after every lock is held, so the

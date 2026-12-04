@@ -4,7 +4,7 @@ namespace Acme.Ticketing.Domain.Common;
 /// A domain rule was broken. <see cref="Field"/> is the camelCase name of the offending field, so the
 /// API can report it in the same shape as request validation errors (research R4).
 /// </summary>
-public sealed class DomainValidationException : Exception
+public class DomainValidationException : Exception
 {
     public DomainValidationException(string field, string message)
         : base(message)

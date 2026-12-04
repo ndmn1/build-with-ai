@@ -240,6 +240,49 @@ sequenceDiagram
 - Prices are exact decimals normalized to the currency's minor units and stored as unconstrained
   `numeric`, so `"25.00"` → `"30.00"` reads the same in the API, the database and audit records.
 
+## Orders, payments and idempotency (feature 004)
+
+Attendees (role `attendee`, same identity provider) place, pay, cancel and read their own orders under
+`/api/v1/me/orders`; organizer users read orders under `/api/v1/orders` and administrators refund them. `Order` is one
+aggregate (lines, payment attempts, tickets) in Domain that owns every status rule; "expired" is computed from time, never
+by a timer ([0018](adr/0018-order-holds-and-availability.md)). Orders write audit records through
+`IRecordsAuditEvents` entries drained by the existing interceptor in the same save.
+
+The lock order of ADR 0015 gains two steps: **event** (`FOR SHARE` for purchases and payment starts, `FOR UPDATE` for 003 writes
+and event delete) → **venue** → **ticket types** (`FOR UPDATE`, purchases only, in ID order) → **order** (`FOR UPDATE`).
+Placing locks the event and the ordered ticket types, then counts sold and held from order rows in one grouped query.
+
+A payment (and a refund) runs in three steps, with no transaction open during the provider call
+([0019](adr/0019-payment-gateway-and-unknown-outcomes.md)):
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant M as IdempotencyMiddleware
+    participant S as OrderService
+    participant D as PostgreSQL
+    participant P as IPaymentGateway
+    C->>M: POST …/pay (Idempotency-Key)
+    M->>D: claim key (own commit)
+    M->>S: PayAsync
+    S->>D: [txn 1] event FOR SHARE, order FOR UPDATE, add pending charge, commit
+    S->>P: ChargeAsync (provider key = attempt ID)
+    P-->>S: succeeded / declined / rejected / unavailable
+    S->>D: [txn 2] order FOR UPDATE, complete / decline / reject / mark unknown, commit
+    S-->>M: response (or exception → central handler)
+    M->>D: store response (2xx, 4xx except 409) or release key
+    M-->>C: response
+```
+
+`IdempotencyMiddleware` sits right after `UseAuthorization()`, so 401, 403 and 429 never use a key
+([0017](adr/0017-idempotency-keys.md)). An unknown payment outcome keeps the tickets held for a grace period, and the next
+access resolves it by a lookup with the attempt's own provider key; a charge confirmed after the grace period is refunded
+automatically. `PaymentProviderHealthCheck` reports `Degraded` while the payment client's circuit is open.
+
+Phase 2 seams: `IIdempotencyStore` (a Redis store), `IOrderRepository.GetTicketCountsAsync` (a cached decorator with tenant-scoped
+keys), and the points where an `IOrderNotifier` would be called when an order is paid or refunded. Feature 005's worker calls the
+same `ResolvePendingPaymentAsync` for orders nobody opens.
+
 ## Timestamps
 
 All timestamps are `DateTimeOffset` in UTC, truncated to whole microseconds (PostgreSQL precision).

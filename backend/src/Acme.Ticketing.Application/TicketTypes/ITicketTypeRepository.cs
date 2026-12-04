@@ -24,4 +24,11 @@ public interface ITicketTypeRepository
     /// an audit record with an empty change list (spec edge case "An update that changes nothing").
     /// </summary>
     void MarkUpdated(TicketType ticketType);
+
+    /// <summary>
+    /// Locks the current organizer's ticket types <paramref name="ids"/> <c>FOR UPDATE</c> in ascending ID order, so two
+    /// purchases of overlapping ticket types can't deadlock, and returns the IDs found. A foreign or unknown ID is not
+    /// locked. Must run inside a transaction, after the event lock (feature 004 research R55).
+    /// </summary>
+    Task<IReadOnlyList<Guid>> LockAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
 }

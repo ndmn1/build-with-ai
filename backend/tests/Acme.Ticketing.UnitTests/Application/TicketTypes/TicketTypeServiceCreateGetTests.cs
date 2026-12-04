@@ -23,7 +23,7 @@ public sealed class TicketTypeServiceCreateGetTests : TicketTypeServiceTestBase
         Received.InOrder(() =>
         {
             UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<TicketTypeResponse>>>(), Token);
-            Events.LockAsync(owner.Id, Token);
+            Events.LockAsync(owner.Id, false, Token);
             Venues.LockAsync(venue.Id, false, Token);
             Events.GetForChangeAsync(owner.Id, Token);
             UnitOfWork.SaveChangesAsync(Token);
@@ -62,7 +62,7 @@ public sealed class TicketTypeServiceCreateGetTests : TicketTypeServiceTestBase
     public async Task Create_on_an_unknown_event_throws_not_found_and_loads_nothing()
     {
         var eventId = Guid.CreateVersion7();
-        Events.LockAsync(eventId, Token).Returns((EventLock?)null);
+        Events.LockAsync(eventId, false, Token).Returns((EventLock?)null);
 
         await Should.ThrowAsync<NotFoundException>(() => Service.CreateAsync(CreateCommand(eventId), Token));
 

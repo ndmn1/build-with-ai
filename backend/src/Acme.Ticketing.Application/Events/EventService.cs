@@ -1,5 +1,6 @@
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Common;
+using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.Venues;
 using Acme.Ticketing.Domain.Common;
 using Acme.Ticketing.Domain.Events;
@@ -21,9 +22,17 @@ public interface IEventService
     Task DeleteAsync(Guid id, CancellationToken cancellationToken);
 }
 
-public sealed class EventService(IEventRepository events, IVenueRepository venues, IUnitOfWork unitOfWork, TimeProvider clock) : IEventService
+public sealed class EventService(
+    IEventRepository events,
+    IVenueRepository venues,
+    IOrderRepository orders,
+    IUnitOfWork unitOfWork,
+    TimeProvider clock) : IEventService
 {
     public const string VenueNotFoundMessage = "Venue not found.";
+
+    /// <summary>The 409 detail when paid orders or payments in flight keep an event from being deleted (FR-321).</summary>
+    public const string SoldTicketsMessage = "The event has sold tickets and can't be deleted.";
 
     private const string Resource = "event";
 
@@ -85,7 +94,7 @@ public sealed class EventService(IEventRepository events, IVenueRepository venue
         return await unitOfWork.ExecuteInTransactionAsync(
             async ct =>
             {
-                if (await events.LockAsync(command.Id, ct) is null)
+                if (await events.LockAsync(command.Id, forShare: false, ct) is null)
                 {
                     throw NotFoundException.For(Resource, command.Id);
                 }
@@ -122,23 +131,41 @@ public sealed class EventService(IEventRepository events, IVenueRepository venue
     /// deleted the event, the reload finds nothing and the result is 404 (FR-014, US5/AC3). The event's ticket
     /// types are not loaded, so they stay with the deleted event and get no audit record (spec edge case).
     /// </summary>
-    public async Task DeleteAsync(Guid id, CancellationToken cancellationToken)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            var existing = await FindAsync(id, cancellationToken);
-            events.Remove(existing);
-            try
+    /// <remarks>
+    /// Feature 004 (research R62): the whole delete runs in one transaction under the event's <c>FOR UPDATE</c> lock, which
+    /// waits for purchases and payment starts (they take it <c>FOR SHARE</c>). An event with paid orders, or with a charge
+    /// pending or unknown, is refused with 409; afterwards its orders awaiting payment can't be paid.
+    /// </remarks>
+    public Task DeleteAsync(Guid id, CancellationToken cancellationToken) =>
+        unitOfWork.ExecuteInTransactionAsync(
+            async ct =>
             {
-                await unitOfWork.SaveChangesAsync(cancellationToken);
-                return;
-            }
-            catch (ConflictException conflict) when (conflict.IsConcurrentChange && attempt < MaxDeleteAttempts)
-            {
-                unitOfWork.DiscardChanges();
-            }
-        }
-    }
+                for (var attempt = 1; ; attempt++)
+                {
+                    if (await events.LockAsync(id, forShare: false, ct) is null)
+                    {
+                        throw NotFoundException.For(Resource, id);
+                    }
+
+                    if (await orders.CountBlockingEventDeleteAsync(id, ct) > 0)
+                    {
+                        throw new ConflictException(SoldTicketsMessage);
+                    }
+
+                    var existing = await FindAsync(id, ct);
+                    events.Remove(existing);
+                    try
+                    {
+                        await unitOfWork.SaveChangesAsync(ct);
+                        return;
+                    }
+                    catch (ConflictException conflict) when (conflict.IsConcurrentChange && attempt < MaxDeleteAttempts)
+                    {
+                        unitOfWork.DiscardChanges();
+                    }
+                }
+            },
+            cancellationToken);
 
     private async Task<Venue> LockAndLoadVenueAsync(Guid venueId, CancellationToken cancellationToken)
     {

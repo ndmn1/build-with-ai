@@ -1,5 +1,6 @@
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Events;
+using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.Venues;
 using Acme.Ticketing.Domain.Events;
 using Acme.Ticketing.Domain.Venues;
@@ -17,12 +18,14 @@ public abstract class EventServiceTestBase
         Clock = new FakeTimeProvider(Now);
         UnitOfWork.PassThroughTransactions();
         UnitOfWork.PassThroughTransactions<EventResponse>();
-        Service = new EventService(Repository, Venues, UnitOfWork, Clock);
+        Service = new EventService(Repository, Venues, Orders, UnitOfWork, Clock);
     }
 
     protected IEventRepository Repository { get; } = Substitute.For<IEventRepository>();
 
     protected IVenueRepository Venues { get; } = Substitute.For<IVenueRepository>();
+
+    protected IOrderRepository Orders { get; } = Substitute.For<IOrderRepository>();
 
     protected IUnitOfWork UnitOfWork { get; } = Substitute.For<IUnitOfWork>();
 
@@ -41,7 +44,7 @@ public abstract class EventServiceTestBase
     /// <summary>Arranges the event lock and the tracked load for <paramref name="existing"/>, as the update path needs.</summary>
     protected void ArrangeForChange(Event existing)
     {
-        Repository.LockAsync(existing.Id, Arg.Any<CancellationToken>()).Returns(new EventLock(existing.VenueId));
+        Repository.LockAsync(existing.Id, false, Arg.Any<CancellationToken>()).Returns(new EventLock(existing.VenueId));
         Repository.GetForChangeAsync(existing.Id, Arg.Any<CancellationToken>()).Returns(existing);
     }
 

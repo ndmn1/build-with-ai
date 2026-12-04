@@ -6,6 +6,8 @@
 @venueId = 0193f3b0-2a1b-7c3d-8e4f-5a6b7c8d9e01
 @ticketTypeId = 0193f1d2-7e7e-7000-8000-000000000101
 @token = paste-a-token-from-dotnet-user-jwts
+@attendeeToken = paste-an-attendee-token-from-dotnet-user-jwts
+@orderId = paste-an-order-id-from-the-place-response
 
 ### Health: liveness
 GET {{host}}/health/live
@@ -295,4 +297,99 @@ Authorization: Bearer {{token}}
 
 ### 003 §6 Audit: the ticket type's history, newest first (organizer-admin only)
 GET {{host}}/api/v1/audit-records?itemType=ticket-type&itemId={{ticketTypeId}}
+Authorization: Bearer {{token}}
+
+### 004 §2 Orders: place (attendee token, new Idempotency-Key per user action) → 201 awaitingPayment; repeat it as is → same body + Idempotency-Replayed: true
+POST {{host}}/api/v1/me/orders
+Authorization: Bearer {{attendeeToken}}
+Idempotency-Key: 6f1e2a40-0001-4d6f-9a10-000000000001
+Content-Type: application/json
+
+{
+  "eventId": "{{eventId}}",
+  "buyerName": "Ada Attendee",
+  "buyerEmail": "ada@example.com",
+  "lines": [ { "ticketTypeId": "{{ticketTypeId}}", "quantity": 3 } ]
+}
+
+### 004 §2 Orders: the same key with another body → 422 idempotency-key-reused
+POST {{host}}/api/v1/me/orders
+Authorization: Bearer {{attendeeToken}}
+Idempotency-Key: 6f1e2a40-0001-4d6f-9a10-000000000001
+Content-Type: application/json
+
+{
+  "eventId": "{{eventId}}",
+  "buyerName": "Ada Attendee",
+  "buyerEmail": "ada@example.com",
+  "lines": [ { "ticketTypeId": "{{ticketTypeId}}", "quantity": 4 } ]
+}
+
+### 004 §3 Orders: get one of my orders (an unknown payment outcome is settled first)
+GET {{host}}/api/v1/me/orders/{{orderId}}
+Authorization: Bearer {{attendeeToken}}
+
+### 004 §3 Orders: list my orders, newest first
+GET {{host}}/api/v1/me/orders?page=1&pageSize=20
+Authorization: Bearer {{attendeeToken}}
+
+### 004 §5 Pay: sandbox success → 200 paid with tickets (tok_sandbox_success)
+POST {{host}}/api/v1/me/orders/{{orderId}}/pay
+Authorization: Bearer {{attendeeToken}}
+Idempotency-Key: 6f1e2a40-0002-4d6f-9a10-000000000001
+Content-Type: application/json
+
+{ "paymentToken": "tok_sandbox_success" }
+
+### 004 §5 Pay: declined → 402 payment-declined (tok_sandbox_decline_insufficient_funds, tok_sandbox_decline_card_declined)
+POST {{host}}/api/v1/me/orders/{{orderId}}/pay
+Authorization: Bearer {{attendeeToken}}
+Idempotency-Key: 6f1e2a40-0002-4d6f-9a10-000000000002
+Content-Type: application/json
+
+{ "paymentToken": "tok_sandbox_decline_insufficient_funds" }
+
+### 004 §5 Pay: invalid token → 400 errors.paymentToken (tok_sandbox_invalid)
+POST {{host}}/api/v1/me/orders/{{orderId}}/pay
+Authorization: Bearer {{attendeeToken}}
+Idempotency-Key: 6f1e2a40-0002-4d6f-9a10-000000000003
+Content-Type: application/json
+
+{ "paymentToken": "tok_sandbox_invalid" }
+
+### 004 §5 Pay: provider unavailable → 503 + Retry-After; retry with the SAME key and tok_sandbox_success → 200, one charge (tok_sandbox_unavailable)
+POST {{host}}/api/v1/me/orders/{{orderId}}/pay
+Authorization: Bearer {{attendeeToken}}
+Idempotency-Key: 6f1e2a40-0002-4d6f-9a10-000000000004
+Content-Type: application/json
+
+{ "paymentToken": "tok_sandbox_unavailable" }
+
+### 004 §5 Pay: slow provider → 503; the next GET of the order shows paid with exactly one charge (tok_sandbox_slow)
+POST {{host}}/api/v1/me/orders/{{orderId}}/pay
+Authorization: Bearer {{attendeeToken}}
+Idempotency-Key: 6f1e2a40-0002-4d6f-9a10-000000000005
+Content-Type: application/json
+
+{ "paymentToken": "tok_sandbox_slow" }
+
+### 004 §5 Cancel an order awaiting payment → 200 cancelled; its tickets are available again at once
+POST {{host}}/api/v1/me/orders/{{orderId}}/cancel
+Authorization: Bearer {{attendeeToken}}
+
+### 004 §6 Organizer: list orders, filtered and sorted (organizer-admin or event-manager)
+GET {{host}}/api/v1/orders?status=paid&eventId={{eventId}}&sortBy=placedAt&sortDirection=desc
+Authorization: Bearer {{token}}
+
+### 004 §6 Organizer: one order with every payment attempt
+GET {{host}}/api/v1/orders/{{orderId}}
+Authorization: Bearer {{token}}
+
+### 004 §7 Organizer: refund a paid order in full (organizer-admin only) → 200 refunded, tickets void; one order.refunded audit record
+POST {{host}}/api/v1/orders/{{orderId}}/refund
+Authorization: Bearer {{token}}
+Idempotency-Key: 6f1e2a40-0003-4d6f-9a10-000000000001
+
+### 004 §7 Audit: the order's history
+GET {{host}}/api/v1/audit-records?itemType=order&itemId={{orderId}}
 Authorization: Bearer {{token}}

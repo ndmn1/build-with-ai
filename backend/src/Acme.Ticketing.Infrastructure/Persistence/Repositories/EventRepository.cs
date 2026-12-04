@@ -88,24 +88,31 @@ public sealed class EventRepository(TicketingDbContext dbContext, ITenantContext
     }
 
     /// <summary>
-    /// <c>SELECT … FOR UPDATE</c> cannot be expressed in LINQ, so this raw SQL names the tenant and the soft-delete rule
-    /// itself instead of relying on the named query filters (plan.md Complexity Tracking). It returns only whether the row
-    /// exists and its venue ID; a foreign, deleted or unknown event matches no row and takes no lock.
+    /// <c>SELECT … FOR UPDATE</c> / <c>FOR SHARE</c> cannot be expressed in LINQ, so this raw SQL names the tenant and the
+    /// soft-delete rule itself instead of relying on the named query filters (plan.md Complexity Tracking). It returns only
+    /// whether the row exists and its venue ID; a foreign, deleted or unknown event matches no row and takes no lock.
     /// </summary>
-    public async Task<EventLock?> LockAsync(Guid eventId, CancellationToken cancellationToken)
+    public async Task<EventLock?> LockAsync(Guid eventId, bool forShare, CancellationToken cancellationToken)
     {
         RowLocks.EnsureInTransaction(DbContext);
         var tenantId = tenantContext.TenantId;
 
-        var rows = await DbContext.Database
-            .SqlQuery<Guid?>(
+        var query = forShare
+            ? DbContext.Database.SqlQuery<Guid?>(
+                $"""
+                SELECT venue_id AS "Value"
+                FROM events
+                WHERE id = {eventId} AND tenant_id = {tenantId} AND is_deleted = false
+                FOR SHARE
+                """)
+            : DbContext.Database.SqlQuery<Guid?>(
                 $"""
                 SELECT venue_id AS "Value"
                 FROM events
                 WHERE id = {eventId} AND tenant_id = {tenantId} AND is_deleted = false
                 FOR UPDATE
-                """)
-            .ToListAsync(cancellationToken);
+                """);
+        var rows = await query.ToListAsync(cancellationToken);
 
         return rows.Count == 0 ? null : new EventLock(rows[0]);
     }

@@ -30,6 +30,8 @@ public sealed class LayerDependencyTests
     private const string AspNetCore = @"^Microsoft\.AspNetCore(\..*)?$";
     private const string Npgsql = @"^Npgsql(\..*)?$";
     private const string NodaTime = @"^NodaTime(\..*)?$";
+    private const string Polly = @"^Polly(\..*)?$";
+    private const string HttpResilience = @"^Microsoft\.Extensions\.Http\.Resilience(\..*)?$";
 
     [Fact]
     public void Domain_does_not_depend_on_frameworks_databases_or_other_layers()
@@ -85,6 +87,25 @@ public sealed class LayerDependencyTests
             assembly.GetReferencedAssemblies().Select(a => a.Name!)
                 .ShouldNotContain(n => n.StartsWith("NodaTime", StringComparison.Ordinal));
         }
+    }
+
+    /// <summary>
+    /// The payment client's resilience handler (timeout, GET retry, circuit breaker) stays in Infrastructure behind
+    /// IPaymentGateway (feature 004 plan.md Constitution Check I, research R58).
+    /// </summary>
+    [Fact]
+    public void Polly_and_http_resilience_are_referenced_only_from_infrastructure()
+    {
+        foreach (var assembly in new[] { DomainAssembly, ApplicationAssembly, ApiAssembly })
+        {
+            AssertNoViolations(TypesIn(assembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(Polly));
+            AssertNoViolations(TypesIn(assembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(HttpResilience));
+            assembly.GetReferencedAssemblies().Select(a => a.Name!)
+                .ShouldNotContain(n => n.StartsWith("Polly", StringComparison.Ordinal) || n.StartsWith("Microsoft.Extensions.Http.Resilience", StringComparison.Ordinal));
+        }
+
+        InfrastructureAssembly.GetReferencedAssemblies().Select(a => a.Name!)
+            .ShouldContain(n => n.StartsWith("Microsoft.Extensions.Http.Resilience", StringComparison.Ordinal));
     }
 
     [Fact]

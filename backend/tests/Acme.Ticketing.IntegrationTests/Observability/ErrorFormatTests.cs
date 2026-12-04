@@ -126,7 +126,8 @@ public sealed class ErrorFormatTests(ApiFactory factory) : IntegrationTestBase(f
     {
         await using var timeouts = new ApiFactory(new ApiFactoryOptions
         {
-            Settings = new Dictionary<string, string?> { ["RequestLimits:TimeoutSeconds"] = "1" },
+            // The payment timeout must stay below the request timeout (feature 004 timeout order).
+            Settings = new Dictionary<string, string?> { ["RequestLimits:TimeoutSeconds"] = "2", ["Payments:TimeoutSeconds"] = "1" },
         });
         using var client = timeouts.CreateClient(TestTokens.DefaultAdmin());
 

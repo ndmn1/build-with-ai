@@ -26,9 +26,12 @@ public sealed class GetTicketTypeTests(ApiFactory factory) : TicketTypeTestBase(
         var data = (await ReadJsonAsync(response))["data"]!;
         data.AsObject().Select(p => p.Key).ShouldBe(
             ["id", "eventId", "name", "description", "price", "currency", "quantity", "salesStartsAt", "salesEndsAt",
-             "version", "createdAt", "createdBy", "updatedAt", "updatedBy"],
+             "version", "createdAt", "createdBy", "updatedAt", "updatedBy", "ticketsSold", "ticketsHeld", "ticketsAvailable"],
             ignoreOrder: true);
         data["id"]!.GetValue<Guid>().ShouldBe(id);
+        data["ticketsSold"]!.GetValue<int>().ShouldBe(0);
+        data["ticketsHeld"]!.GetValue<int>().ShouldBe(0);
+        data["ticketsAvailable"]!.GetValue<int>().ShouldBe(50);
         data["eventId"]!.GetValue<Guid>().ShouldBe(eventId);
         data["name"]!.GetValue<string>().ShouldBe("Early bird");
         data["description"]!.GetValue<string>().ShouldBe("Limited.");

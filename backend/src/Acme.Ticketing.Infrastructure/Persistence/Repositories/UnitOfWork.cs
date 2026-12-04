@@ -2,6 +2,7 @@ using System.Data;
 using System.Text;
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Common;
+using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.Venues;
 using Acme.Ticketing.Domain.Events;
 using Acme.Ticketing.Infrastructure.Persistence.Configurations;
@@ -37,6 +38,15 @@ public sealed class UnitOfWork(TicketingDbContext dbContext) : IUnitOfWork
         {
             var resource = ex.Entries.Count > 0 ? ResourceName(ex.Entries[0].Metadata.ClrType) : "resource";
             throw ConflictException.ConcurrentChange(resource, ex);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+        {
+            SqlState: PostgresErrorCodes.UniqueViolation,
+            ConstraintName: TicketConfiguration.UniqueCodeIndex,
+        })
+        {
+            // A new ticket code collided (practically impossible); the caller retries once with new codes (R61).
+            throw new TicketCodeCollisionException("A generated ticket code is already in use.", ex);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } unique)
         {

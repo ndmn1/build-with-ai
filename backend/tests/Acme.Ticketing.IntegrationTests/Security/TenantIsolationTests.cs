@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Application.Identity;
+using Acme.Ticketing.Application.Orders;
+using Acme.Ticketing.Application.TicketTypes;
 using Acme.Ticketing.Application.Venues;
 using Acme.Ticketing.IntegrationTests.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
@@ -257,8 +259,8 @@ public sealed class TenantIsolationTests(ApiFactory factory) : IntegrationTestBa
         await scopeB.ServiceProvider.GetRequiredService<IUnitOfWork>().ExecuteInTransactionAsync(
             async ct =>
             {
-                (await eventsB.LockAsync(eventA, ct)).ShouldBeNull();
-                (await eventsB.LockAsync(deletedB, ct)).ShouldBeNull();
+                (await eventsB.LockAsync(eventA, forShare: false, ct)).ShouldBeNull();
+                (await eventsB.LockAsync(deletedB, forShare: false, ct)).ShouldBeNull();
                 (await venuesB.LockAsync(venueA, exclusive: false, ct)).ShouldBeFalse();
                 (await venuesB.LockAsync(venueA, exclusive: true, ct)).ShouldBeFalse();
 
@@ -270,7 +272,7 @@ public sealed class TenantIsolationTests(ApiFactory factory) : IntegrationTestBa
                 var lockedByA = scopeA.ServiceProvider.GetRequiredService<IUnitOfWork>().ExecuteInTransactionAsync(
                     async innerCt =>
                     {
-                        (await eventsA.LockAsync(eventA, innerCt)).ShouldBe(new EventLock(venueA));
+                        (await eventsA.LockAsync(eventA, forShare: false, innerCt)).ShouldBe(new EventLock(venueA));
                         (await venuesA.LockAsync(venueA, exclusive: true, innerCt)).ShouldBeTrue();
                     },
                     ct);
@@ -278,6 +280,124 @@ public sealed class TenantIsolationTests(ApiFactory factory) : IntegrationTestBa
                 await lockedByA.WaitAsync(TimeSpan.FromSeconds(2), ct);
             },
             TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>T100, SC-305, plan Complexity Tracking: the raw order and ticket type row locks name the organizer themselves.</summary>
+    [Fact]
+    public async Task Order_and_ticket_type_row_locks_find_no_foreign_row_and_take_no_lock_on_it()
+    {
+        var (_, typeA, orderA) = await ArrangeOrganizerAOrdersAsync();
+
+        await using var scopeB = ScopeOf(TestData.OrganizerB);
+        var ordersB = scopeB.ServiceProvider.GetRequiredService<IOrderRepository>();
+        var typesB = scopeB.ServiceProvider.GetRequiredService<ITicketTypeRepository>();
+
+        await scopeB.ServiceProvider.GetRequiredService<IUnitOfWork>().ExecuteInTransactionAsync(
+            async ct =>
+            {
+                (await ordersB.LockAsync(orderA, null, ct)).ShouldBeFalse();
+                (await ordersB.LockAsync(orderA, "attendee-1", ct)).ShouldBeFalse();
+                (await typesB.LockAsync([typeA], ct)).ShouldBeEmpty();
+
+                // B's transaction is still open: if it had locked A's rows, A's own locks would wait for it.
+                await using var scopeA = ScopeOf(TestData.OrganizerA);
+                var ordersA = scopeA.ServiceProvider.GetRequiredService<IOrderRepository>();
+                var typesA = scopeA.ServiceProvider.GetRequiredService<ITicketTypeRepository>();
+                var lockedByA = scopeA.ServiceProvider.GetRequiredService<IUnitOfWork>().ExecuteInTransactionAsync(
+                    async innerCt =>
+                    {
+                        (await typesA.LockAsync([typeA], innerCt)).ShouldBe([typeA]);
+                        (await ordersA.LockAsync(orderA, "attendee-1", innerCt)).ShouldBeTrue();
+                        (await ordersA.LockAsync(orderA, "someone-else", innerCt)).ShouldBeFalse();
+                    },
+                    ct);
+
+                await lockedByA.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            },
+            TestContext.Current.CancellationToken);
+    }
+
+    /// <summary>T100, SC-305: counts, searches and the event delete check under organizer B never see organizer A's orders, even for A's own ticket type and event IDs.</summary>
+    [Fact]
+    public async Task Counts_searches_and_delete_checks_ignore_another_organizers_orders_for_the_same_ids()
+    {
+        var (eventA, typeA, _) = await ArrangeOrganizerAOrdersAsync();
+        var now = DateTimeOffset.UtcNow;
+
+        await using (var scopeA = ScopeOf(TestData.OrganizerA))
+        {
+            var ordersA = scopeA.ServiceProvider.GetRequiredService<IOrderRepository>();
+            var countsA = await ordersA.GetTicketCountsAsync([typeA], now, TestContext.Current.CancellationToken);
+            countsA.SoldOf(typeA).ShouldBe(2);
+            countsA.HeldOf(typeA).ShouldBe(1);
+            (await ordersA.SearchAsync(new ListOrdersQuery(1, 50, EventId: eventA), now, TestContext.Current.CancellationToken)).TotalCount.ShouldBe(3);
+            (await ordersA.CountBlockingEventDeleteAsync(eventA, TestContext.Current.CancellationToken)).ShouldBe(1);
+        }
+
+        await using var scopeB = ScopeOf(TestData.OrganizerB);
+        var ordersB = scopeB.ServiceProvider.GetRequiredService<IOrderRepository>();
+        var countsB = await ordersB.GetTicketCountsAsync([typeA], now, TestContext.Current.CancellationToken);
+
+        countsB.SoldOf(typeA).ShouldBe(0);
+        countsB.HeldOf(typeA).ShouldBe(0);
+        countsB.AvailableOf(typeA, 100).ShouldBe(100);
+        var byEvent = await ordersB.SearchAsync(new ListOrdersQuery(1, 50, EventId: eventA), now, TestContext.Current.CancellationToken);
+        byEvent.TotalCount.ShouldBe(0);
+        byEvent.Items.ShouldBeEmpty();
+        var byType = await ordersB.SearchAsync(new ListOrdersQuery(1, 50, TicketTypeId: typeA), now, TestContext.Current.CancellationToken);
+        byType.TotalCount.ShouldBe(0);
+        (await ordersB.SearchAsync(new ListOrdersQuery(1, 50), now, TestContext.Current.CancellationToken)).TotalCount.ShouldBe(0);
+        (await ordersB.SearchMineAsync(new ListMyOrdersQuery("attendee-1", 1, 50), TestContext.Current.CancellationToken)).TotalCount.ShouldBe(0);
+        (await ordersB.CountBlockingEventDeleteAsync(eventA, TestContext.Current.CancellationToken)).ShouldBe(0);
+        (await ordersB.GetDetailAsync(Guid.Empty, null, TestContext.Current.CancellationToken)).ShouldBeNull();
+    }
+
+    /// <summary>T100, SC-305, API-10: the same key and caller in two organizers are two records, and one organizer never sees the other's stored response.</summary>
+    [Fact]
+    public async Task The_same_idempotency_key_in_two_organizers_gives_two_records_and_no_shared_replay()
+    {
+        var fingerprint = new byte[32];
+        var stored = new StoredResponse(201, "{\"data\":\"organizer A only\"}", "/api/v1/me/orders/1");
+
+        await using (var scopeA = ScopeOf(TestData.OrganizerA))
+        {
+            var storeA = scopeA.ServiceProvider.GetRequiredService<IIdempotencyStore>();
+            (await storeA.TryClaimAsync("attendee-1", "shared-key", fingerprint, TestContext.Current.CancellationToken)).ShouldBeOfType<IdempotencyClaim.Claimed>();
+            await storeA.CompleteAsync("attendee-1", "shared-key", stored, TestContext.Current.CancellationToken);
+        }
+
+        await using (var scopeB = ScopeOf(TestData.OrganizerB))
+        {
+            var storeB = scopeB.ServiceProvider.GetRequiredService<IIdempotencyStore>();
+            (await storeB.TryClaimAsync("attendee-1", "shared-key", fingerprint, TestContext.Current.CancellationToken)).ShouldBeOfType<IdempotencyClaim.Claimed>();
+            await storeB.ReleaseAsync("attendee-1", "shared-key", TestContext.Current.CancellationToken);
+        }
+
+        (await OrderTestHelpers.ScalarAsync<long>(Factory.ConnectionString, "SELECT count(*) FROM idempotency_records WHERE key = 'shared-key' AND state = 'completed'")).ShouldBe(1);
+        await using var again = ScopeOf(TestData.OrganizerA);
+        var replay = await again.ServiceProvider.GetRequiredService<IIdempotencyStore>()
+            .TryClaimAsync("attendee-1", "shared-key", fingerprint, TestContext.Current.CancellationToken);
+        replay.ShouldBeOfType<IdempotencyClaim.Completed>().Response.ShouldBe(stored);
+    }
+
+    private AsyncServiceScope ScopeOf(Guid tenantId)
+    {
+        var scope = Factory.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().Use(tenantId);
+        return scope;
+    }
+
+    /// <summary>Organizer A: one event and ticket type with a paid order of 2, an awaiting order of 1 and a cancelled order of 4; returns the IDs and the awaiting order.</summary>
+    private async Task<(Guid EventId, Guid TypeId, Guid AwaitingOrderId)> ArrangeOrganizerAOrdersAsync()
+    {
+        var cs = Factory.ConnectionString;
+        var eventA = await TestData.InsertEventAsync(cs, tenantId: TestData.OrganizerA);
+        var typeA = await TestData.InsertTicketTypeAsync(cs, eventA, tenantId: TestData.OrganizerA, quantity: 100);
+        await OrderTestHelpers.InsertOrderAsync(cs, TestData.OrganizerA, eventA, "attendee-1", "paid", [new(typeA, 2)], tickets: true);
+        var awaiting = await OrderTestHelpers.InsertOrderAsync(
+            cs, TestData.OrganizerA, eventA, "attendee-1", "awaiting_payment", [new(typeA, 1)], holdExpiresAt: DateTimeOffset.UtcNow.AddMinutes(10));
+        await OrderTestHelpers.InsertOrderAsync(cs, TestData.OrganizerA, eventA, "attendee-2", "cancelled", [new(typeA, 4)]);
+        return (eventA, typeA, awaiting);
     }
 
     private static Guid TenantFor(string kind) => kind == "suspended" ? TestData.OrganizerC : TestData.OrganizerA;

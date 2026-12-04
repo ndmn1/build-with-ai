@@ -26,7 +26,8 @@ public sealed record UpdateTicketTypeCommand(
 
 /// <summary>
 /// A ticket type as returned by the API. It never contains the owning organizer (API-08). <c>Price</c> has the
-/// currency's number of decimal places (research R43).
+/// currency's number of decimal places (research R43). The three ticket counts are computed from orders at read time
+/// (feature 004 contracts/catalog-changes.md, research R55).
 /// </summary>
 public sealed record TicketTypeResponse(
     Guid Id,
@@ -42,4 +43,14 @@ public sealed record TicketTypeResponse(
     DateTimeOffset CreatedAt,
     string CreatedBy,
     DateTimeOffset UpdatedAt,
-    string UpdatedBy);
+    string UpdatedBy)
+{
+    /// <summary>Admissions of paid orders.</summary>
+    public int TicketsSold { get; init; }
+
+    /// <summary>Admissions of orders awaiting payment whose hold (or payment grace period) still runs.</summary>
+    public int TicketsHeld { get; init; }
+
+    /// <summary><c>quantity - ticketsSold - ticketsHeld</c>, never below 0 and never above the quantity.</summary>
+    public int TicketsAvailable { get; init; }
+}

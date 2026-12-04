@@ -23,6 +23,8 @@ public sealed class MigrationTests(ApiFactory factory) : IntegrationTestBase(fac
 
     private const string AddOrganizersAndAuditTrail = "20261130182955_AddOrganizersAndAuditTrail";
 
+    private const string AddVenuesAndTicketTypes = "20261202130102_AddVenuesAndTicketTypes";
+
     [Fact]
     public async Task Upgrading_feature_001_data_registers_every_organizer_and_keeps_every_event()
     {
@@ -288,6 +290,139 @@ public sealed class MigrationTests(ApiFactory factory) : IntegrationTestBase(fac
         await Should.ThrowAsync<ConflictException>(() => unitOfWork.SaveChangesAsync(CancellationToken.None));
     }
 
+    /// <summary>Feature 004 (T003, research R67): the migration is additive; existing rows keep every column value.</summary>
+    [Fact]
+    public async Task Upgrading_feature_003_data_keeps_every_event_and_ticket_type_unchanged()
+    {
+        var connectionString = await CreateEmptyDatabaseAsync();
+        await using (var db = PostgresFixture.CreateDbContext(connectionString, Guid.Empty))
+        {
+            await db.GetService<IMigrator>().MigrateAsync(AddVenuesAndTicketTypes);
+        }
+
+        await TestData.InsertOrganizerAsync(connectionString, ApiFactory.DefaultTenantId, "Default organizer");
+        var venueId = await TestData.InsertVenueAsync(connectionString, name: "Hall", capacity: 500);
+        var eventId = await TestData.InsertEventAsync(connectionString, title: "With types", venueId: venueId);
+        await TestData.InsertTicketTypeAsync(connectionString, eventId, name: "General", quantity: 100);
+        await TestData.InsertTicketTypeAsync(connectionString, eventId, name: "VIP", price: 99.50m, quantity: 10);
+        await TestData.InsertEventAsync(connectionString, title: "Deleted", isDeleted: true);
+        var before = await ReadRowsAsync(connectionString);
+
+        await PostgresFixture.MigrateAsync(connectionString);
+
+        (await ReadRowsAsync(connectionString)).ShouldBe(before);
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        var tables = await QueryAsync(connection,
+            "SELECT table_name FROM information_schema.tables WHERE table_name IN ('orders', 'order_lines', 'payments', 'tickets', 'idempotency_records')",
+            r => r.GetString(0));
+        tables.ShouldBe(["orders", "order_lines", "payments", "tickets", "idempotency_records"], ignoreOrder: true);
+    }
+
+    [Fact]
+    public async Task Migrations_create_the_order_tables_with_their_check_constraints_keys_and_indexes()
+    {
+        await using var connection = new NpgsqlConnection(Factory.ConnectionString);
+        await connection.OpenAsync();
+        var constraints = await QueryAsync(connection,
+            """
+            SELECT conname, pg_get_constraintdef(oid), confdeltype::text
+            FROM pg_constraint
+            WHERE conrelid IN ('orders'::regclass, 'order_lines'::regclass, 'payments'::regclass, 'tickets'::regclass, 'idempotency_records'::regclass)
+            """,
+            r => (Name: r.GetString(0), Definition: r.GetString(1), OnDelete: r.GetString(2)));
+        var byName = constraints.ToDictionary(c => c.Name);
+        foreach (var name in new[]
+        {
+            "ck_orders_status_values", "ck_orders_total_range", "ck_orders_ticket_count_range", "ck_orders_declined_payment_count_range",
+            "ck_orders_hold", "ck_order_lines_quantity_range", "ck_order_lines_unit_price_range", "ck_order_lines_line_total",
+            "ck_payments_kind_values", "ck_payments_outcome_values", "ck_payments_amount_range", "ck_tickets_status_values",
+            "ck_idempotency_records_state_values", "pk_orders", "pk_order_lines", "pk_payments", "pk_tickets", "pk_idempotency_records",
+            "fk_orders_events_event_id", "fk_orders_organizers_tenant_id", "fk_order_lines_orders_order_id", "fk_payments_orders_order_id",
+            "fk_tickets_orders_order_id", "fk_tickets_events_event_id", "fk_tickets_order_lines_order_line_id",
+        })
+        {
+            byName.ShouldContainKey(name);
+        }
+
+        byName["fk_orders_events_event_id"].Definition.ShouldContain("ON DELETE RESTRICT");
+        byName["fk_order_lines_ticket_types_ticket_type_id"].Definition.ShouldContain("ON DELETE SET NULL");
+        byName["ck_orders_status_values"].Definition.ShouldContain("awaiting_payment");
+
+        var indexes = (await QueryAsync(connection,
+            "SELECT indexname, indexdef FROM pg_indexes WHERE tablename IN ('orders', 'order_lines', 'payments', 'tickets', 'idempotency_records')",
+            r => (Name: r.GetString(0), Definition: r.GetString(1)))).ToDictionary(i => i.Name, i => i.Definition);
+        indexes["ix_orders_tenant_id_attendee_id_request_key"].ShouldNotContain("UNIQUE");
+        indexes["ix_orders_tenant_id_attendee_id_request_key"].ShouldContain("(tenant_id, attendee_id, request_key)");
+        indexes["ix_orders_event_id_active"].ShouldContain("(event_id) WHERE");
+        indexes["ix_orders_event_id_active"].ShouldContain("'awaiting_payment'");
+        indexes["ix_orders_tenant_id_placed_at_id"].ShouldContain("(tenant_id, placed_at DESC, id DESC)");
+        indexes["ix_orders_tenant_id_attendee_id_placed_at_id"].ShouldContain("(tenant_id, attendee_id, placed_at DESC, id DESC)");
+        indexes["ix_orders_tenant_id_event_id"].ShouldContain("(tenant_id, event_id)");
+        indexes["ix_orders_tenant_id_buyer_email_normalized"].ShouldContain("(tenant_id, buyer_email_normalized)");
+        indexes["ux_order_lines_order_id_ticket_type_id"].ShouldContain("UNIQUE");
+        indexes["ix_order_lines_ticket_type_id"].ShouldContain("(ticket_type_id)");
+        indexes["ux_payments_order_id_kind_request_key"].ShouldContain("UNIQUE");
+        indexes["ux_payments_order_id_kind_request_key"].ShouldContain("WHERE ((request_key IS NOT NULL) AND ((outcome)::text <> 'declined'::text))");
+        indexes["ix_payments_order_id"].ShouldContain("(order_id)");
+        indexes["ux_tickets_code"].ShouldContain("UNIQUE");
+        indexes["ux_tickets_code"].ShouldContain("(code)");
+        indexes["ix_tickets_tenant_id_event_id"].ShouldContain("(tenant_id, event_id)");
+        indexes["ux_idempotency_records_tenant_id_caller_id_key"].ShouldContain("UNIQUE");
+        indexes["ix_idempotency_records_expires_at"].ShouldContain("(expires_at)");
+    }
+
+    [Fact]
+    public async Task The_database_refuses_a_hold_that_does_not_match_the_total_and_a_wrong_line_total()
+    {
+        var eventId = await TestData.InsertEventAsync(Factory.ConnectionString);
+        var ticketTypeId = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId);
+        var orderId = await OrderTestHelpers.InsertOrderAsync(
+            Factory.ConnectionString, ApiFactory.DefaultTenantId, eventId, "attendee-1", "awaiting_payment", [new OrderTestHelpers.LineSpec(ticketTypeId, 1)]);
+
+        var hold = await Should.ThrowAsync<PostgresException>(() =>
+            OrderTestHelpers.ExecuteAsync(Factory.ConnectionString, "UPDATE orders SET hold_expires_at = NULL WHERE id = @id", orderId));
+        var lineTotal = await Should.ThrowAsync<PostgresException>(() =>
+            OrderTestHelpers.ExecuteAsync(Factory.ConnectionString, "UPDATE order_lines SET line_total = 1 WHERE order_id = @id", orderId));
+
+        hold.ConstraintName.ShouldBe("ck_orders_hold");
+        lineTotal.ConstraintName.ShouldBe("ck_order_lines_line_total");
+    }
+
+    [Fact]
+    public async Task Hard_deleting_a_ticket_type_keeps_its_order_lines_without_the_reference()
+    {
+        var eventId = await TestData.InsertEventAsync(Factory.ConnectionString);
+        var ticketTypeId = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId);
+        var orderId = await OrderTestHelpers.InsertOrderAsync(
+            Factory.ConnectionString, ApiFactory.DefaultTenantId, eventId, "attendee-1", "cancelled", [new OrderTestHelpers.LineSpec(ticketTypeId, 2, Name: "Kept name")]);
+
+        await OrderTestHelpers.ExecuteAsync(Factory.ConnectionString, "DELETE FROM ticket_types WHERE id = @id", ticketTypeId);
+
+        (await OrderTestHelpers.ScalarAsync<Guid?>(Factory.ConnectionString, "SELECT ticket_type_id FROM order_lines WHERE order_id = @id", orderId)).ShouldBeNull();
+        (await OrderTestHelpers.ScalarAsync<string>(Factory.ConnectionString, "SELECT ticket_type_name FROM order_lines WHERE order_id = @id", orderId)).ShouldBe("Kept name");
+    }
+
+    [Fact]
+    public async Task A_ticket_code_is_unique_across_organizers()
+    {
+        var eventA = await TestData.InsertEventAsync(Factory.ConnectionString);
+        var eventB = await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: TestData.OrganizerB);
+        var typeA = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventA);
+        var typeB = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventB, tenantId: TestData.OrganizerB);
+        var orderA = await OrderTestHelpers.InsertOrderAsync(
+            Factory.ConnectionString, TestData.OrganizerA, eventA, "attendee-1", "paid", [new OrderTestHelpers.LineSpec(typeA, 1)], tickets: true);
+        var orderB = await OrderTestHelpers.InsertOrderAsync(
+            Factory.ConnectionString, TestData.OrganizerB, eventB, "attendee-1", "paid", [new OrderTestHelpers.LineSpec(typeB, 1)], tickets: true);
+        var codeA = await OrderTestHelpers.ScalarAsync<string>(Factory.ConnectionString, "SELECT code FROM tickets WHERE order_id = @id", orderA);
+
+        var failure = await Should.ThrowAsync<PostgresException>(() => OrderTestHelpers.ExecuteAsync(
+            Factory.ConnectionString, $"UPDATE tickets SET code = '{codeA}' WHERE order_id = @id", orderB));
+
+        failure.SqlState.ShouldBe(PostgresErrorCodes.UniqueViolation);
+        failure.ConstraintName.ShouldBe("ux_tickets_code");
+    }
+
     [Fact]
     public async Task The_model_has_no_pending_changes()
     {
@@ -309,6 +444,20 @@ public sealed class MigrationTests(ApiFactory factory) : IntegrationTestBase(fac
         }
 
         return new NpgsqlConnectionStringBuilder(Factory.ConnectionString) { Database = name }.ConnectionString;
+    }
+
+    /// <summary>Every event, ticket type and venue row as JSON text in a fixed order.</summary>
+    private static async Task<List<string>> ReadRowsAsync(string connectionString)
+    {
+        await using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        var rows = new List<string>();
+        foreach (var table in new[] { "events", "ticket_types", "venues", "organizers" })
+        {
+            rows.AddRange(await QueryAsync(connection, $"SELECT row_to_json(t)::jsonb::text FROM {table} t ORDER BY id", r => r.GetString(0)));
+        }
+
+        return rows;
     }
 
     /// <summary>Every event row as JSON text in a fixed order; <paramref name="projection"/> may drop columns.</summary>

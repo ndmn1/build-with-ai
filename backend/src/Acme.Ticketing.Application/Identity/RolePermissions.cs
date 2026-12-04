@@ -3,8 +3,8 @@ using System.Collections.Frozen;
 namespace Acme.Ticketing.Application.Identity;
 
 /// <summary>
-/// The FR-110 / FR-220 role → permission table: the only place it exists (data-model.md "Identity model", research
-/// R27, R38).
+/// The FR-110 / FR-220 / FR-322 role → permission table: the only place it exists (data-model.md "Identity model", research
+/// R27, R38, R52). The attendee role has no feature 001–003 permission.
 /// </summary>
 public static class RolePermissions
 {
@@ -14,13 +14,16 @@ public static class RolePermissions
         [
             Permissions.EventsRead, Permissions.EventsWrite, Permissions.AuditRead,
             Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
+            Permissions.OrdersRead, Permissions.OrdersRefund,
         ],
         [Roles.EventManager] =
         [
             Permissions.EventsRead, Permissions.EventsWrite,
             Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
+            Permissions.OrdersRead,
         ],
         [Roles.DoorStaff] = [Permissions.EventsRead, Permissions.VenuesRead, Permissions.TicketTypesRead],
+        [Roles.Attendee] = [Permissions.OrdersBuy],
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>

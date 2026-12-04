@@ -80,6 +80,27 @@ public static class CurrencyCodes
         decimal.Round(price, MinorUnitsOf(currency)) == price;
 
     /// <summary>
+    /// <paramref name="amount"/> as a whole number of the currency's minor units, as payment providers expect them
+    /// (<c>75.00</c> EUR → <c>7500</c>, <c>1500</c> JPY → <c>1500</c>; feature 004 research R58).
+    /// </summary>
+    /// <exception cref="ArgumentException">The amount has more decimal places than the currency allows.</exception>
+    public static long ToMinorUnits(decimal amount, string currency)
+    {
+        if (!HasValidScale(amount, currency))
+        {
+            throw new ArgumentException($"{amount} has more decimal places than {currency} allows.", nameof(amount));
+        }
+
+        var factor = 1m;
+        for (var i = 0; i < MinorUnitsOf(currency); i++)
+        {
+            factor *= 10;
+        }
+
+        return (long)(amount * factor);
+    }
+
+    /// <summary>
     /// <paramref name="price"/> with exactly the currency's number of decimal places (<c>25</c> → <c>25.00</c> EUR,
     /// <c>1500.0</c> → <c>1500</c> JPY), so it reads the same in the API, the database and audit records (R43).
     /// Call <see cref="HasValidScale"/> first: extra significant decimals would be rounded away.

@@ -1,8 +1,10 @@
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Events;
+using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.TicketTypes;
 using Acme.Ticketing.Application.Venues;
 using Acme.Ticketing.Domain.Events;
+using Acme.Ticketing.Domain.Orders;
 using Acme.Ticketing.Domain.TicketTypes;
 using Acme.Ticketing.Domain.Venues;
 using Acme.Ticketing.UnitTests.Application.Events;
@@ -24,7 +26,8 @@ public abstract class TicketTypeServiceTestBase
         Clock = new FakeTimeProvider(Now);
         UnitOfWork.PassThroughTransactions();
         UnitOfWork.PassThroughTransactions<TicketTypeResponse>();
-        Service = new TicketTypeService(Events, Venues, TicketTypes, UnitOfWork, Clock);
+        Orders.GetTicketCountsAsync(default!, default, default).ReturnsForAnyArgs(TicketCounts.None);
+        Service = new TicketTypeService(Events, Venues, TicketTypes, Orders, UnitOfWork, Clock);
     }
 
     protected IEventRepository Events { get; } = Substitute.For<IEventRepository>();
@@ -32,6 +35,8 @@ public abstract class TicketTypeServiceTestBase
     protected IVenueRepository Venues { get; } = Substitute.For<IVenueRepository>();
 
     protected ITicketTypeRepository TicketTypes { get; } = Substitute.For<ITicketTypeRepository>();
+
+    protected IOrderRepository Orders { get; } = Substitute.For<IOrderRepository>();
 
     protected IUnitOfWork UnitOfWork { get; } = Substitute.For<IUnitOfWork>();
 
@@ -53,7 +58,7 @@ public abstract class TicketTypeServiceTestBase
     /// <summary>The event exists: its lock returns its venue and it loads with its venue and ticket types.</summary>
     protected void ArrangeForChange(Event owner)
     {
-        Events.LockAsync(owner.Id, Token).Returns(new EventLock(owner.VenueId));
+        Events.LockAsync(owner.Id, false, Token).Returns(new EventLock(owner.VenueId));
         Events.GetForChangeAsync(owner.Id, Token).Returns(owner);
         if (owner.VenueId is { } venueId)
         {

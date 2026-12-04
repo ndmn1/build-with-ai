@@ -13,7 +13,7 @@ public sealed class EventServiceUpdateTests : EventServiceTestBase
     public async Task Update_of_a_missing_event_throws_not_found_and_loads_nothing()
     {
         var id = Guid.CreateVersion7();
-        Repository.LockAsync(id, Token).Returns((EventLock?)null);
+        Repository.LockAsync(id, false, Token).Returns((EventLock?)null);
 
         await Should.ThrowAsync<NotFoundException>(() => Service.UpdateAsync(Command(id, version: 1), Token));
 
@@ -85,7 +85,7 @@ public sealed class EventServiceUpdateTests : EventServiceTestBase
         Received.InOrder(() =>
         {
             UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<EventResponse>>>(), Token);
-            Repository.LockAsync(existing.Id, Token);
+            Repository.LockAsync(existing.Id, false, Token);
             Venues.LockAsync(venue.Id, false, Token);
             Repository.GetForChangeAsync(existing.Id, Token);
             Venues.GetByIdAsync(venue.Id, Token);
@@ -160,7 +160,7 @@ public sealed class EventServiceUpdateTests : EventServiceTestBase
     public async Task A_missing_event_after_locking_throws_not_found()
     {
         var id = Guid.CreateVersion7();
-        Repository.LockAsync(id, Token).Returns(new EventLock(null));
+        Repository.LockAsync(id, false, Token).Returns(new EventLock(null));
         Repository.GetForChangeAsync(id, Token).Returns((Event?)null);
 
         await Should.ThrowAsync<NotFoundException>(() => Service.UpdateAsync(Command(id, version: 1), Token));

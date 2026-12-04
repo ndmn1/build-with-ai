@@ -16,6 +16,9 @@ public static class RateLimitingSetup
 {
     public const string TooManyRequestsType = "https://tools.ietf.org/html/rfc6585#section-4";
 
+    /// <summary>The named policy on placing and paying orders (FR-324, research R65).</summary>
+    public const string PurchasePolicy = "purchase";
+
     public static IServiceCollection AddApiRateLimiting(this IServiceCollection services)
     {
         services.AddOptions<RateLimitingOptions>().BindConfiguration(RateLimitingOptions.SectionName).ValidateOnStart();
@@ -34,6 +37,14 @@ public static class RateLimitingSetup
                         ? RateLimitPartition.GetFixedWindowLimiter($"user:{user.UserId}", _ => authenticated)
                         : RateLimitPartition.GetFixedWindowLimiter($"ip:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}", _ => anonymous));
                 limiter.OnRejected = (rejected, _) => WriteRejectionAsync(rejected, settings.Value);
+
+                // Per signed-in user; a request without one gets no purchase limit, so it reaches its 401 (the global
+                // per-address limit still applies).
+                var purchase = WindowOptions(settings.Value.Purchase);
+                limiter.AddPolicy(PurchasePolicy, context =>
+                    context.RequestServices.GetRequiredService<CurrentUser>() is { IsSet: true } user
+                        ? RateLimitPartition.GetFixedWindowLimiter($"user:{user.UserId}", _ => purchase)
+                        : RateLimitPartition.GetNoLimiter("anonymous"));
             });
 
         return services;

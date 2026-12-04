@@ -24,6 +24,9 @@ alternatives and the consequences, and links the files that implement it. The de
 | [0014](0014-rate-limiting-and-cors.md) | Built-in rate limiting per user or address, and an allow-list CORS policy | Accepted |
 | [0015](0015-capacity-row-locks.md) | Row locks in a fixed order for the venue capacity rule | Accepted |
 | [0016](0016-reference-data-and-money.md) | Reference data in code, embedded time zones, and exact prices at the currency's scale | Accepted |
+| [0017](0017-idempotency-keys.md) | Idempotency keys as a middleware over a committed claim row | Accepted |
+| [0018](0018-order-holds-and-availability.md) | Order holds, computed availability and the extended lock order | Accepted |
+| [0019](0019-payment-gateway-and-unknown-outcomes.md) | Payment gateway, unknown outcomes and never charging twice | Accepted |
 
 To add an ADR, copy the structure of an existing one, use the next number, and add a row here. When a
 decision is replaced, set the old ADR's status to `Superseded by NNNN` instead of deleting it.

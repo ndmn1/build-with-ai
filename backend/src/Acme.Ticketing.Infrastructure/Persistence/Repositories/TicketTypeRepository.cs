@@ -1,3 +1,4 @@
+using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Common;
 using Acme.Ticketing.Application.TicketTypes;
 using Acme.Ticketing.Domain.TicketTypes;
@@ -6,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Acme.Ticketing.Infrastructure.Persistence.Repositories;
 
 /// <summary>Tenant-filtered reads of <c>ticket_types</c> (research R47). Writes go through the event aggregate.</summary>
-public sealed class TicketTypeRepository(TicketingDbContext dbContext) : ITicketTypeRepository
+public sealed class TicketTypeRepository(TicketingDbContext dbContext, ITenantContext tenantContext) : ITicketTypeRepository
 {
     public Task<TicketType?> GetAsync(Guid eventId, Guid id, CancellationToken cancellationToken) =>
         dbContext.TicketTypes.AsNoTracking().FirstOrDefaultAsync(t => t.EventId == eventId && t.Id == id, cancellationToken);
@@ -57,4 +58,31 @@ public sealed class TicketTypeRepository(TicketingDbContext dbContext) : ITicket
     }
 
     public void MarkUpdated(TicketType ticketType) => dbContext.Entry(ticketType).State = EntityState.Modified;
+
+    /// <summary>
+    /// <c>FOR UPDATE</c> cannot be expressed in LINQ, so this raw SQL names the tenant itself (plan.md Complexity Tracking).
+    /// <c>ORDER BY id</c> makes PostgreSQL lock the rows in ascending ID order, so two purchases can't deadlock (R55).
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>> LockAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(ids);
+        RowLocks.EnsureInTransaction(dbContext);
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var tenantId = tenantContext.TenantId;
+        var idArray = ids.ToArray();
+        return await dbContext.Database
+            .SqlQuery<Guid>(
+                $"""
+                SELECT id AS "Value"
+                FROM ticket_types
+                WHERE id = ANY({idArray}) AND tenant_id = {tenantId}
+                ORDER BY id
+                FOR UPDATE
+                """)
+            .ToListAsync(cancellationToken);
+    }
 }

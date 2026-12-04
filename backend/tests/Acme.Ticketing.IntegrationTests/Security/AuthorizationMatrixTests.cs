@@ -13,7 +13,8 @@ namespace Acme.Ticketing.IntegrationTests.Security;
 /// <summary>
 /// TST-04, FR-113, SC-102 (research R36): every endpoint is either public on purpose or bound to a permission
 /// policy, and every protected operation refuses no credential (401), a credential without the permission (403)
-/// and another organizer's item (404). A new endpoint fails <see cref="Every_endpoint_is_public_or_bound_to_a_permission_and_listed_in_the_matrix"/>
+/// and another organizer's item (404). Feature 004 (FR-323, SC-306): the 8 order operations, another attendee's order (404)
+/// and the attendee role on every feature 001–003 operation (403). A new endpoint fails <see cref="Every_endpoint_is_public_or_bound_to_a_permission_and_listed_in_the_matrix"/>
 /// until it is added to <see cref="Operations"/>, so the three checks cover it too.
 /// </summary>
 public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTestBase(factory)
@@ -37,7 +38,18 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
         ("POST", "/api/v1/events/{eventId}/ticket-types", Permissions.TicketTypesWrite),
         ("PUT", "/api/v1/events/{eventId}/ticket-types/{id}", Permissions.TicketTypesWrite),
         ("DELETE", "/api/v1/events/{eventId}/ticket-types/{id}", Permissions.TicketTypesWrite),
+        ("POST", "/api/v1/me/orders", Permissions.OrdersBuy),
+        ("GET", "/api/v1/me/orders", Permissions.OrdersBuy),
+        ("GET", "/api/v1/me/orders/{orderId}", Permissions.OrdersBuy),
+        ("POST", "/api/v1/me/orders/{orderId}/pay", Permissions.OrdersBuy),
+        ("POST", "/api/v1/me/orders/{orderId}/cancel", Permissions.OrdersBuy),
+        ("GET", "/api/v1/orders", Permissions.OrdersRead),
+        ("GET", "/api/v1/orders/{orderId}", Permissions.OrdersRead),
+        ("POST", "/api/v1/orders/{orderId}/refund", Permissions.OrdersRefund),
     ];
+
+    /// <summary>The attendee of organizer A who owns the orders <see cref="ExistingItemsAsync"/> inserts.</summary>
+    private const string OwnerAttendee = "attendee-1";
 
     public static TheoryData<string, string, string> ProtectedOperations
     {
@@ -128,19 +140,58 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
     public async Task Another_organizers_item_gets_404(string method, string path, string permission)
     {
         _ = permission;
-        if (!path.Contains("{id}", StringComparison.Ordinal) && !path.Contains("{eventId}", StringComparison.Ordinal))
+        if (!path.Contains('{', StringComparison.Ordinal))
         {
             // A top-level collection route has no item to protect; isolation of lists is in TenantIsolationTests.
             return;
         }
 
-        // Organizer A's venue, event or ticket type (through A's event), addressed by organizer B's administrator.
+        // Organizer A's item, addressed by organizer B's user who holds the permission: an administrator, or for the
+        // attendee's own orders an attendee of organizer B.
         var item = await ExistingItemsAsync(path, TestData.OrganizerA);
-        var adminB = ClientFor("bob", TestData.OrganizerB, [TestTokens.OrganizerAdmin]);
-
+        var callerB = IsAttendeeRoute(path)
+            ? ClientWithToken(TestTokens.Attendee(1, TestData.OrganizerB))
+            : ClientFor("bob", TestData.OrganizerB, [TestTokens.OrganizerAdmin]);
         using var request = Request(method, path, item);
-        (await adminB.SendAsync(request)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await callerB.SendAsync(request)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
+
+    /// <summary>FR-323: another attendee of the same organizer can't reach an attendee's order either.</summary>
+    [Theory]
+    [MemberData(nameof(ProtectedOperations))]
+    public async Task Another_attendees_order_gets_404(string method, string path, string permission)
+    {
+        _ = permission;
+        if (!IsAttendeeRoute(path) || !path.Contains("{orderId}", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var item = await ExistingItemsAsync(path, TestData.OrganizerA);
+        var otherAttendee = ClientWithToken(TestTokens.Attendee(2, TestData.OrganizerA));
+        using var request = Request(method, path, item);
+
+        (await otherAttendee.SendAsync(request)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    /// <summary>FR-322, SC-306: the attendee role has no feature 001–003 permission and no organizer order permission.</summary>
+    [Theory]
+    [MemberData(nameof(ProtectedOperations))]
+    public async Task The_attendee_role_gets_403_on_every_operation_but_its_own_orders(string method, string path, string permission)
+    {
+        if (permission == Permissions.OrdersBuy)
+        {
+            return;
+        }
+
+        var item = await ExistingItemsAsync(path, TestData.OrganizerA);
+        var attendee = ClientWithToken(TestTokens.Attendee(1, TestData.OrganizerA));
+        using var request = Request(method, path, item);
+
+        (await attendee.SendAsync(request)).StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+    }
+
+    private static bool IsAttendeeRoute(string path) => path.StartsWith("/api/v1/me/", StringComparison.Ordinal);
 
     /// <summary>The route parameters of an existing item of <paramref name="organizer"/> for <paramref name="path"/>.</summary>
     private async Task<IReadOnlyDictionary<string, Guid>> ExistingItemsAsync(string path, Guid organizer)
@@ -157,6 +208,20 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
             return new Dictionary<string, Guid> { ["{eventId}"] = eventId, ["{id}"] = ticketTypeId };
         }
 
+        if (path.Contains("orders", StringComparison.Ordinal))
+        {
+            var eventId = await TestData.InsertEventAsync(Factory.ConnectionString, tenantId: organizer);
+            var ticketTypeId = await TestData.InsertTicketTypeAsync(Factory.ConnectionString, eventId, tenantId: organizer);
+            var orderId = await OrderTestHelpers.InsertOrderAsync(
+                Factory.ConnectionString,
+                organizer,
+                eventId,
+                OwnerAttendee,
+                "awaiting_payment",
+                [new OrderTestHelpers.LineSpec(ticketTypeId, 1)]);
+            return new Dictionary<string, Guid> { ["{orderId}"] = orderId, ["{eventId}"] = eventId, ["{ticketTypeId}"] = ticketTypeId };
+        }
+
         return new Dictionary<string, Guid>
         {
             ["{id}"] = path.StartsWith("/api/v1/events", StringComparison.Ordinal)
@@ -171,15 +236,38 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
         var request = new HttpRequestMessage(new HttpMethod(method), url);
         if (method is "POST" or "PUT")
         {
-            request.Content = JsonContent.Create(Body(path));
+            request.Content = JsonContent.Create(Body(path, items));
         }
 
+        // Idempotent operations need a key to get past the key check to the 404.
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return request;
     }
 
     /// <summary>A valid body for the resource, so only the credential decides the outcome.</summary>
-    private static object Body(string path)
+    private static object Body(string path, IReadOnlyDictionary<string, Guid> items)
     {
+        if (path == "/api/v1/me/orders")
+        {
+            return new
+            {
+                eventId = items.GetValueOrDefault("{eventId}"),
+                buyerName = "Matrix Buyer",
+                buyerEmail = "matrix@example.com",
+                lines = new[] { new { ticketTypeId = items.GetValueOrDefault("{ticketTypeId}"), quantity = 1 } },
+            };
+        }
+
+        if (path.EndsWith("/pay", StringComparison.Ordinal))
+        {
+            return new { paymentToken = "tok_sandbox_success" };
+        }
+
+        if (path.Contains("orders", StringComparison.Ordinal))
+        {
+            return new { };
+        }
+
         if (path.StartsWith("/api/v1/venues", StringComparison.Ordinal))
         {
             return new { name = "Matrix hall", addressLine1 = "Main St 1", city = "Berlin", country = "DE", timeZone = "Europe/Berlin", capacity = 100, version = 1 };

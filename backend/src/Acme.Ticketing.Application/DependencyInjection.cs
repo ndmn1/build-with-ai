@@ -2,10 +2,12 @@ using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Audit;
 using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Application.Identity;
+using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.TicketTypes;
 using Acme.Ticketing.Application.Venues;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Acme.Ticketing.Application;
 
@@ -25,6 +27,14 @@ public static class DependencyInjection
         services.AddScoped<IVenueService, VenueService>();
         services.AddScoped<ITicketTypeService, TicketTypeService>();
         services.AddScoped<IAuditRecordService, AuditRecordService>();
+        services.AddScoped<IOrderService, OrderService>();
+        services.AddScoped<IOrderAdminService, OrderAdminService>();
+
+        // Typed, validated order and idempotency settings; an invalid value stops startup naming the key (CB-04).
+        services.AddOptions<OrdersOptions>().BindConfiguration(OrdersOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<OrdersOptions>, OrdersOptionsValidator>();
+        services.AddOptions<IdempotencyOptions>().BindConfiguration(IdempotencyOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<IdempotencyOptions>, IdempotencyOptionsValidator>();
         return services;
     }
 }

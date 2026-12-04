@@ -23,7 +23,7 @@ public sealed class TicketTypeServiceUpdateDeleteTests : TicketTypeServiceTestBa
         Received.InOrder(() =>
         {
             UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task<TicketTypeResponse>>>(), Token);
-            Events.LockAsync(owner.Id, Token);
+            Events.LockAsync(owner.Id, false, Token);
             Venues.LockAsync(venue.Id, false, Token);
             Events.GetForChangeAsync(owner.Id, Token);
             TicketTypes.MarkUpdated(general);
@@ -40,7 +40,7 @@ public sealed class TicketTypeServiceUpdateDeleteTests : TicketTypeServiceTestBa
     public async Task Update_on_an_unknown_event_throws_not_found()
     {
         var eventId = Guid.CreateVersion7();
-        Events.LockAsync(eventId, Token).Returns((EventLock?)null);
+        Events.LockAsync(eventId, false, Token).Returns((EventLock?)null);
         var owner = NewEvent();
         var general = AddGeneral(owner);
 
@@ -132,7 +132,7 @@ public sealed class TicketTypeServiceUpdateDeleteTests : TicketTypeServiceTestBa
         Received.InOrder(() =>
         {
             UnitOfWork.ExecuteInTransactionAsync(Arg.Any<Func<CancellationToken, Task>>(), Token);
-            Events.LockAsync(owner.Id, Token);
+            Events.LockAsync(owner.Id, false, Token);
             Venues.LockAsync(venue.Id, false, Token);
             Events.GetForChangeAsync(owner.Id, Token);
             UnitOfWork.SaveChangesAsync(Token);
@@ -156,7 +156,7 @@ public sealed class TicketTypeServiceUpdateDeleteTests : TicketTypeServiceTestBa
     public async Task Delete_on_an_unknown_event_throws_not_found()
     {
         var eventId = Guid.CreateVersion7();
-        Events.LockAsync(eventId, Token).Returns((EventLock?)null);
+        Events.LockAsync(eventId, false, Token).Returns((EventLock?)null);
 
         await Should.ThrowAsync<NotFoundException>(() => Service.DeleteAsync(eventId, Guid.CreateVersion7(), Token));
     }

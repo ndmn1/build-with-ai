@@ -1,5 +1,8 @@
+using System.Globalization;
 using Acme.Ticketing.Application.Common;
+using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Domain.Common;
+using Acme.Ticketing.Domain.Orders;
 using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
@@ -29,7 +32,13 @@ public sealed partial class GlobalExceptionHandler(
         var problem = ToProblemDetails(exception, environment.IsDevelopment());
         var status = problem.Status ?? StatusCodes.Status500InternalServerError;
 
-        if (status >= StatusCodes.Status500InternalServerError)
+        if (exception is PaymentUnavailableException unavailable)
+        {
+            httpContext.Response.Headers.RetryAfter = unavailable.RetryAfterSeconds.ToString(CultureInfo.InvariantCulture);
+        }
+
+        // A declined refund (502) or an unreachable payment provider (503) is an expected outcome, not a fault of the service.
+        if (status >= StatusCodes.Status500InternalServerError && exception is not (PaymentUnavailableException or RefundDeclinedException))
         {
             LogServerError(logger, exception, httpContext.Request.Method, httpContext.Request.Path, status);
         }
@@ -50,6 +59,35 @@ public sealed partial class GlobalExceptionHandler(
 
     private static ProblemDetails ToProblemDetails(Exception exception, bool isDevelopment) => exception switch
     {
+        NotEnoughTicketsException notEnough => NotEnoughTickets(notEnough),
+        PaymentDeclinedException declined => new ProblemDetails
+        {
+            Status = StatusCodes.Status402PaymentRequired,
+            Type = ProblemTypes.PaymentDeclined,
+            Title = "Payment declined",
+            Detail = declined.DeclineReason,
+            Extensions =
+            {
+                ["declineReason"] = declined.DeclineReason,
+                ["declinedPaymentCount"] = declined.DeclinedPaymentCount,
+                ["holdExpiresAt"] = declined.HoldExpiresAt is { } hold ? Timestamp(hold) : null,
+            },
+        },
+        RefundDeclinedException refundDeclined => new ProblemDetails
+        {
+            Status = StatusCodes.Status502BadGateway,
+            Type = ProblemTypes.RefundDeclined,
+            Title = "Refund declined",
+            Detail = refundDeclined.DeclineReason,
+            Extensions = { ["declineReason"] = refundDeclined.DeclineReason },
+        },
+        PaymentUnavailableException unavailable => new ProblemDetails
+        {
+            Status = StatusCodes.Status503ServiceUnavailable,
+            Type = ProblemTypes.PaymentUnavailable,
+            Title = "Payment provider unavailable",
+            Detail = unavailable.Message,
+        },
         DomainValidationException domain => Validation(new Dictionary<string, string[]>
         {
             [string.IsNullOrEmpty(domain.Field) ? "body" : FieldNames.ToCamelCase(domain.Field)] = [domain.Message],
@@ -94,6 +132,33 @@ public sealed partial class GlobalExceptionHandler(
             Detail = isDevelopment ? exception.Message : null,
         },
     };
+
+    /// <summary>
+    /// 400 <c>not-enough-tickets</c> (contracts/my-orders-api.md "Place"): every short ticket type in <c>shortages</c> and
+    /// as an <c>errors.lines[i].quantity</c> message.
+    /// </summary>
+    private static ValidationProblemDetails NotEnoughTickets(NotEnoughTicketsException exception)
+    {
+        var problem = Validation(exception.Shortages.ToDictionary(
+            s => Order.Fields.LineQuantity(s.LineIndex),
+            s => new[] { NotEnoughTicketsException.ShortageMessage(s) }));
+        problem.Type = ProblemTypes.NotEnoughTickets;
+        problem.Title = "Not enough tickets";
+        problem.Detail = "Not enough tickets are available for this order.";
+        problem.Extensions["shortages"] = exception.Shortages
+            .Select(s => new ShortageItem(s.TicketTypeId, s.TicketTypeName, s.Requested, s.Available))
+            .ToList();
+        return problem;
+    }
+
+    private static string Timestamp(DateTimeOffset value) =>
+        value.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture);
+
+    private sealed record ShortageItem(
+        [property: System.Text.Json.Serialization.JsonPropertyName("ticketTypeId")] Guid TicketTypeId,
+        [property: System.Text.Json.Serialization.JsonPropertyName("ticketTypeName")] string TicketTypeName,
+        [property: System.Text.Json.Serialization.JsonPropertyName("requested")] int Requested,
+        [property: System.Text.Json.Serialization.JsonPropertyName("available")] int Available);
 
     private static ValidationProblemDetails Validation(IDictionary<string, string[]> errors) =>
         new(errors)
