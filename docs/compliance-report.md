@@ -50,8 +50,40 @@ lock-file change, so job code reports through an `IJobEvents` port and the log m
 Infrastructure. (2) The three hosted services are registered by `AddJobs()` and decide at run time whether to run
 (`Jobs:Enabled`, `Jobs:<Job>:Enabled`), so a setting never changes the set of services.
 
-Not yet done: **T059**, the by-hand walkthrough of quickstart sections 1–8 with the short-time settings. Every section has an
-automated test (section 6 is `PoisonItemTests`), but the walkthrough itself has not been run, so the task stays open.
+By-hand quickstart walkthrough (T059, 2026-12-05): the service ran in Development against PostgreSQL from `docker compose`, with the
+simulated provider, tokens from `dotnet user-jwts` and the short-time settings of the quickstart (hold 1 min, grace 1 min, stale 15 s,
+job intervals 10 s, purge 30 s). It was driven over HTTP by a script.
+- §1 Passed: an unpaid order placed at 02:01 was `expired` after the next run, with audit rows `order.placed` (by `attendee-ada`)
+  then `order.expired` by `system`, read from the table; `ticketsAvailable` was 399 while held and 400 after, and the log has
+  `order-expiry run completed: found 1, changed 1`. The first run after start also expired 26 old sample orders in one run.
+- §2 Passed: `tok_sandbox_slow` gave 503 and a `charge | unknown` attempt; the next settlement run made the order `paid` with 1 ticket
+  and an `order.paid` record by `system`, with no request to the order. `tok_sandbox_unavailable` gave 503 and `unknown`; the job made
+  the attempt `failed` (`no charge`) and, once the grace ended, the order `expired`.
+- §3 Passed: with `Payments__Provider=Http` and an unreachable base URL the log had `JobItemSkipped … provider-unreachable` on every
+  run (`found 1, changed 0, skipped 1, failed 0`), no `ALERT`, and the order stayed `awaiting_payment` with its attempt `unknown`.
+  After switching back to the simulated provider the next run settled it (`failed`, `no charge`, then `expired`).
+- §4 Passed with one stand-in: retention is in hours, so 55 `completed` records were aged with SQL instead of waiting. The next purge
+  run deleted all 55 (`Idempotency purge deleted 55 records`), kept the live one, left an `in_progress` record whose lease had not
+  been over for a full extra lease, and a request with a purged key was processed as new (201). The log has 0 mentions of `response_body`.
+- §5 Passed: with a second copy on port 5081 over the same database, order-expiry ran once per 10 s interval across both copies
+  (02:16:13 A, :23 A, :33 B, :43 A, :53 B, 02:17:03 A, :13 B), never twice. Ctrl+C on copy B ended it in under 6 s
+  (`Application is shutting down`), and copy A kept running every interval. Copy B was stopped between runs, so no `aborted` line
+  was expected there.
+- §6: not by hand, as the quickstart says; `PoisonItemTests` passed in the full run (4 tests).
+- §7 Passed: `Jobs__PaymentSettlement__Enabled=false` gave one `Job payment-settlement is switched off` line, no settlement runs, the
+  other jobs running, no lease row for it and `/health/ready` 200; `Jobs__Enabled=false` gave the one line `Background jobs are off in this
+  instance` (the quickstart text says "no job lines at all"; the contract and `JobSettingsTests` specify this one line), no lease rows and
+  the API serving; `IntervalSeconds=1` failed at start with `Jobs:OrderExpiry:IntervalSeconds must be between 5 and 86400.`; `LeaseSeconds=20`
+  failed with `Jobs:LeaseSeconds (20) must be greater than 2 × Payments:TimeoutSeconds + 10 (30).`
+- §8 Partly: five orders were paid with `tok_sandbox_slow` (8 s delay) and Ctrl+C was sent during them. The process exited after 1 s
+  (limit 30 s), every lease was released, and the five interrupted attempts were left `pending`, none half applied. After a restart the
+  next run settled all five. Two differences from the quickstart text: no job run was in flight at that moment (the slow delay applies to
+  the pay request, not to the lookup), so there was no `aborted=true` line by hand; that case is covered by `ShutdownTests` (5 stops in
+  the middle of a run, all passed). And the simulated provider keeps its charges in memory, so after a restart the lookup finds no charge
+  (`failed`, `no charge`) instead of the `paid` an uninterrupted run gives; a real provider would keep them.
+- §9 Passed: the `Jobs` tests, the performance test and the full suite ran as recorded above.
+- Housekeeping: the local user secret `Database:ConnectionString` had to be set, and `dotnet user-jwts` reordered
+  `appsettings.Development.json`, which was reverted.
 
 ## Verification results (feature 004)
 
