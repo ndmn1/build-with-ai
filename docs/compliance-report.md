@@ -1,11 +1,11 @@
 # Compliance report
 
 Status of every backend checklist item in [backend-scaffold-checklist.md](../backend-scaffold-checklist.md)
-whose `Applies?` is **Yes** (54 items), as required by `OPS-04`. Each feature updates this report as
+whose `Applies?` is **Yes** (58 items), as required by `OPS-04`. Each feature updates this report as
 items pass their "How to verify" step.
 
 - **Last updated**: 2026-12-05, feature [007-docs-compliance-closure](../specs/007-docs-compliance-closure/spec.md)
-- **Where**: all 54 `Yes` items pass.
+- **Where**: 54 of the 58 `Yes` items pass; `INT-02`, `INT-04`, `INT-06` and `INT-07` are Pending (promoted from Phase 2 on 2026-12-05, delivered by features 011 and 012).
 - **Evidence**: the runs of feature 007 are in [Evidence runs (feature 007)](#evidence-runs-feature-007). Earlier
   features' verification tables below are kept as history. CI: the GitHub Actions `ci` workflow run 46494457777
   on `main` at `3252496` (feature 002; `build-test`, `security` and `image` successful). Features 003 to 007 were
@@ -20,27 +20,23 @@ scheduled), **Pending** (scheduled in a later feature).
 |---|---|---|
 | Pass | 54 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-04–08, DAT-01–06, INT-01, INT-03, INT-08, OBS-01–06, TST-01–05, DEL-01, DEL-02, DEL-05, OPS-04 |
 | Partial | 0 | none |
-| Pending | 0 | none |
+| Pending | 4 | INT-02, INT-04, INT-06, INT-07 |
 
 ## Not counted
 
-54 counted + 11 not counted = 65 items in the checklist. The 11 are not counted because their `Applies?` is not `Yes`.
+58 counted + 7 not counted = 65 items in the checklist. The 7 are not counted because their `Applies?` is not `Yes`.
 
 | Item | Reason | Picked up by |
 |---|---|---|
 | `API-16` | `No`: the API is code-first (`API09`) | never |
-| `INT-02` Queue | Deferred (Phase 2) | Phase 2, after feature 007 |
-| `INT-04` Cache | Deferred (Phase 2) | Phase 2 |
 | `INT-05` Object storage | Deferred (Phase 2) | Phase 2 |
-| `INT-06` Notifications | Deferred (Phase 2) | Phase 2 |
-| `INT-07` Real-time | Deferred (Phase 2) | Phase 2 |
 | `SEC-03` Service-to-service auth | Deferred (Phase 2) | Phase 2 |
 | `TST-06` | Deferred (Phase 3): needs a deployed environment | Phase 3 |
 | `OPS-01` | Deferred (Phase 3): needs a deployed environment | Phase 3 |
 | `OPS-02` | Deferred (Phase 3): needs a deployed environment | Phase 3 |
 | `OPS-03` | Deferred (Phase 3): needs a deployed environment | Phase 3 |
 
-Each Phase 2 item has its seam described in [docs/integrations.md](integrations.md).
+Each of these items has its seam described in [docs/integrations.md](integrations.md).
 
 ## Evidence runs (feature 007)
 
@@ -428,6 +424,10 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | INT-01 Background worker | Pass | `Application/Jobs/` (`ItemJob`, `ExpireOrdersJob`, `SettlePaymentsJob`, `PurgeIdempotencyJob`, `JobsOptions`, `JobTelemetry`), `Application/Orders/OrderSettlement.cs` (the one settlement path), `Infrastructure/Jobs/` (`JobHostedService`, `EfJobLeaseStore`, `EfJobItemFailureStore`, `EfJobWorkSource`, `EfIdempotencyPurger`, `JobLog`), migration `AddBackgroundJobs`; ADRs 0020, 0021; `docs/operations/jobs.md` | `OrderExpiryJobTests` (11), `PaymentSettlementJobTests` (7), `SettlementParityTests`, `JobTenantScopeTests`, `IdempotencyPurgeJobTests`, `TwoCopiesTests`, `PoisonItemTests`, `RunRetryTests`, `ShutdownTests` (5 stops mid-run), `JobLogScanTests`, `JobSettingsTests`, `JobReadinessTests`, `JobTelemetryTests`, `JobLeaseStoreTests` (50-round race), unit tests for each job, `OrderSettlement` and the backoff; a job runs with the lease, retries, backs off a poison item, and aborts and hands over on stop |
 | INT-03 External system integration | Pass | `Application/Abstractions/IPaymentGateway.cs`, `Infrastructure/Payments/HttpPaymentGateway.cs` (typed client with `AddResilienceHandler`: total timeout, GET-only retry, circuit breaker), `SimulatedPaymentGateway.cs`, `PaymentsOptions.cs`, `PaymentProviderHealthCheck.cs`; ADR 0019 | `HttpPaymentGatewayTests` against `FakePaymentProviderServer` (mappings, headers, minor units, no POST retry, GET retry, timeout, circuit opens and fails fast, readiness `Degraded` with 200), `OrdersCrossCuttingTests` (simulated provider), `StartupValidationTests` (`Simulated` refused outside Development and Testing, HTTPS, key) |
+| INT-02 Queue / messaging adapter | Pending | Feature 012 (RabbitMQ); seam: `IJobWorkSource` | Verify step runs when delivered |
+| INT-04 Cache adapter | Pending | Feature 011 (Redis); seams in `docs/integrations.md` | Verify step runs when delivered |
+| INT-06 Notification adapter | Pending | Feature 012 (Email + SMS); seam in `docs/integrations.md` | Verify step runs when delivered |
+| INT-07 Real-time support | Pending | Feature 012 (SignalR); seam in `docs/integrations.md` | Verify step runs when delivered |
 | INT-08 Cloud integrations behind interfaces | Pass | `docs/integrations.md` (the rule, the payment gateway as worked example, the five deferred seams), `docs/architecture.md` (whole-system diagram, Phase 2 seams), `Application/Abstractions/IPaymentGateway.cs` with `Infrastructure/Payments/*` | Closed by the absence of provider libraries in Domain and Application and the documented seams: `dotnet list package` and the `Directory.Packages.props` check (see Evidence runs); `LayerDependencyTests.Domain_assembly_references_no_package_or_other_layer` and `Application_depends_only_on_domain`. Limit: no test yet fails on a cloud library reference in Application (see Known gaps) |
 
 ### Observability

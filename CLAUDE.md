@@ -40,8 +40,8 @@ If these disagree, configuration.md and the checklists win. Stop and tell the us
 
 ## Scope
 
-- Backend checklist `Applies?: Yes` (54 items) is **Phase 1**: build and verify these.
-- `Applies?: Deferred (Phase 2)`: INT-02 queue, INT-04 cache, INT-05 object storage, INT-06 notifications, INT-07 real-time, SEC-03 service-to-service auth. Don't implement them yet, but design so each can be added later behind an application interface without reworking existing code. Their configuration answers (RabbitMQ, Redis, MinIO, Email + SMS, SignalR, client credentials) are already decided.
+- Backend checklist `Applies?: Yes` (58 items) is **Phase 1** plus the four items promoted from Phase 2 on 2026-12-05 (INT-02 and INT-06 and INT-07 in feature 012, INT-04 in feature 011): build and verify these.
+- `Applies?: Deferred (Phase 2)`: INT-05 object storage and SEC-03 service-to-service auth. Don't implement them yet, but design so each can be added later behind an application interface without reworking existing code. Their configuration answers (MinIO, client credentials) are already decided.
 - `Applies?: Deferred (Phase 3)`: TST-06, OPS-01 to OPS-03. These need a deployed environment; the OPS items may be delivered as docs only.
 - `API-16` is `No`, because the API is code-first (`API09`).
 - An item is done only when its **How to verify** step passes. `OPS-04` requires `docs/compliance-report.md` to list every `Yes` item with result, implementing files and covering tests. Update it as items are completed.
