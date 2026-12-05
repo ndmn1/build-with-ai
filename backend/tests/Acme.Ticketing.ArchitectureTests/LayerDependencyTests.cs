@@ -30,6 +30,7 @@ public sealed class LayerDependencyTests
     private const string AspNetCore = @"^Microsoft\.AspNetCore(\..*)?$";
     private const string Npgsql = @"^Npgsql(\..*)?$";
     private const string NodaTime = @"^NodaTime(\..*)?$";
+    private const string StackExchangeRedis = @"^StackExchange\.Redis(\..*)?$";
     private const string Polly = @"^Polly(\..*)?$";
     private const string HttpResilience = @"^Microsoft\.Extensions\.Http\.Resilience(\..*)?$";
 
@@ -74,6 +75,18 @@ public sealed class LayerDependencyTests
         foreach (var assembly in new[] { DomainAssembly, ApplicationAssembly, ApiAssembly })
         {
             AssertNoViolations(TypesIn(assembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(Npgsql));
+        }
+    }
+
+    /// <summary>The Redis client stays behind IReadCache in Infrastructure (feature 011, TST-05).</summary>
+    [Fact]
+    public void StackExchange_Redis_is_referenced_only_from_infrastructure()
+    {
+        foreach (var assembly in new[] { DomainAssembly, ApplicationAssembly, ApiAssembly })
+        {
+            AssertNoViolations(TypesIn(assembly).Should().NotDependOnAnyTypesThat().ResideInNamespaceMatching(StackExchangeRedis));
+            assembly.GetReferencedAssemblies().Select(a => a.Name!)
+                .ShouldNotContain(n => n.StartsWith("StackExchange.Redis", StringComparison.Ordinal));
         }
     }
 

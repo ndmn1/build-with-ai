@@ -1,5 +1,5 @@
 # CI pipeline (CB-06, SEC-08, TST-02, DEL-02; FR-051, FR-052).
-# build-test and security run in parallel; the image is built only when both pass.
+# build-test, cache-tests and security run in parallel; the image is built only when all pass.
 # The backend lives in backend/; the frontend jobs for web/ are added by feature 008.
 name: ci
 
@@ -101,6 +101,39 @@ jobs:
           name: efbundle
           path: backend/artifacts/efbundle
 
+  # Feature 011 (research R110): the whole integration suite again with the read cache on (a Redis container) and with it on but
+  # unreachable, to show that no answer differs. Runs in parallel with build-test, so wall time does not triple.
+  cache-tests:
+    name: cache-tests (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [redis, unreachable]
+    env:
+      ACME_TEST_CACHE: ${{ matrix.mode }}
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: backend/global.json
+
+      - name: Restore packages (locked)
+        run: dotnet restore Acme.Ticketing.slnx --locked-mode
+
+      - name: Build
+        run: dotnet build Acme.Ticketing.slnx --configuration "$CONFIGURATION" --no-restore
+
+      - name: Integration tests with the cache ${{ matrix.mode }}
+        run: >
+          dotnet test tests/Acme.Ticketing.IntegrationTests --configuration "$CONFIGURATION" --no-build
+          --filter "Category!=Performance"
+
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -135,7 +168,7 @@ jobs:
           git /repo --redact --verbose --exit-code 1
 
   image:
-    needs: [build-test, security]
+    needs: [build-test, cache-tests, security]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

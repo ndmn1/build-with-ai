@@ -4,8 +4,8 @@ Status of every backend checklist item in [backend-scaffold-checklist.md](../bac
 whose `Applies?` is **Yes** (58 items), as required by `OPS-04`. Each feature updates this report as
 items pass their "How to verify" step.
 
-- **Last updated**: 2026-12-05, feature [007-docs-compliance-closure](../specs/007-docs-compliance-closure/spec.md)
-- **Where**: 54 of the 58 `Yes` items pass; `INT-02`, `INT-04`, `INT-06` and `INT-07` are Pending (promoted from Phase 2 on 2026-12-05, delivered by features 011 and 012).
+- **Last updated**: 2026-12-05, feature [011-redis-cache](../specs/011-redis-cache/spec.md)
+- **Where**: 55 of the 58 `Yes` items pass; `INT-02`, `INT-06` and `INT-07` are Pending (promoted from Phase 2 on 2026-12-05, delivered by feature 012). `INT-04` passed with feature 011.
 - **Evidence**: the runs of feature 007 are in [Evidence runs (feature 007)](#evidence-runs-feature-007). Earlier
   features' verification tables below are kept as history. CI: the GitHub Actions `ci` workflow run 46494457777
   on `main` at `3252496` (feature 002; `build-test`, `security` and `image` successful). Features 003 to 007 were
@@ -18,9 +18,9 @@ scheduled), **Pending** (scheduled in a later feature).
 
 | Status | Count | Items |
 |---|---|---|
-| Pass | 54 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-04–08, DAT-01–06, INT-01, INT-03, INT-08, OBS-01–06, TST-01–05, DEL-01, DEL-02, DEL-05, OPS-04 |
+| Pass | 55 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-04–08, DAT-01–06, INT-01, INT-03, INT-04, INT-08, OBS-01–06, TST-01–05, DEL-01, DEL-02, DEL-05, OPS-04 |
 | Partial | 0 | none |
-| Pending | 4 | INT-02, INT-04, INT-06, INT-07 |
+| Pending | 3 | INT-02, INT-06, INT-07 |
 
 ## Not counted
 
@@ -67,16 +67,38 @@ feature 007 (documents only; nothing under `backend/` changed). "CI" means the p
 "copy of the tree, clean build", not a clean machine. The image scan is not enforced by the pipeline. The
 live read of a secret from a real store waits for a deployed environment (Phase 3).
 
+## Evidence runs (feature 011)
+
+Local (Windows 11, .NET SDK 10.0.404, Docker 28.4.0), 2026-12-05, from the working tree of feature 011.
+
+| Check | Tool | Result | Where |
+|---|---|---|---|
+| Format | `dotnet format --verify-no-changes` | Pass, no changes | local; CI |
+| Build | `dotnet build -c Release` | Pass, 0 warnings | local; CI |
+| Unit and architecture tests | `dotnet test`, `Category!=Performance` | 790 and 11 passed (the architecture tests include `StackExchange_Redis_is_referenced_only_from_infrastructure`) | local; CI |
+| Integration tests, cache off | same, PostgreSQL and Redis in Testcontainers | 1231 passed | local; CI |
+| Integration tests, `ACME_TEST_CACHE=redis` | same | 1231 passed: same results with the cache on | local; CI (`cache-tests`) |
+| Integration tests, `ACME_TEST_CACHE=unreachable` | same | 1231 passed: same results with the cache on and Redis unreachable (after the logged-once check ignored the cache's own warnings) | local; CI (`cache-tests`) |
+| Coverage, Domain + Application (gate 80 %) | coverlet + ReportGenerator | **96.0 %** lines, 88.1 % branches | local; CI |
+| Pending model changes | `dotnet ef migrations has-pending-model-changes` | none | local; CI |
+| Compose Redis service | `docker compose up -d redis` (separate project name) | healthy, `PONG` with the password and `NOAUTH` without, `allkeys-lru`, no `save`, port bound to 127.0.0.1 | local only |
+| Service start with the cache | the built API against compose PostgreSQL and Redis | `/health/ready` 200 with a `cache` check `Healthy`; log `Read cache enabled`; 401 without a token; invalid `Cache:TtlSeconds` and a missing connection string stop the start naming the key and no value | local only |
+| Performance (`CachePerformanceTests`, SC-1101) | local, 2 000 sequential reads and 20 concurrent clients, cache off against on | see "Known gaps": event sequential 53 %, event concurrent 23 %, venue 21 % and 15 %, event list 36 % and 39 %, venue list 26 % and 38 %, ticket type 18 % and -3 %, ticket type list 36 % and 29 % lower p95 | local only |
+
+The quickstart steps 2 to 6 (a hit, an update, live figures, tenant isolation, losing and regaining the cache) are the
+integration tests named in the `INT-04` row; they were run with real PostgreSQL and Redis, not repeated by hand with a token.
+
 ## Known gaps and follow-ups
 
 Non-documentation changes found while closing the four items; none is done in feature 007, which edits
 no code, pipeline or settings (FR-002).
 
 1. Add an image secret scan to the `image` job of `.github/workflows/ci.yml`.
-2. Add an architecture test that Application and Domain reference no cloud, queue, cache or storage library,
-   following `Polly_and_http_resilience_are_referenced_only_from_infrastructure`; do it with the first Phase 2 adapter.
+2. Add an architecture test that Application and Domain reference no cloud, queue or storage library, following `Polly_and_http_resilience_are_referenced_only_from_infrastructure`; done for the cache client in feature 011 (`StackExchange_Redis_is_referenced_only_from_infrastructure`), to do with each remaining adapter.
 3. Detect placeholder secret values at startup (for example `change-me`), if wanted.
 4. Add a link check and a settings-table check to CI, if wanted.
+5. **SC-1101 is not met on a developer machine (feature 011).** The cache gives the 40 % lower p95 for the single event read only when run one after another (53 %); the single venue read (21 % and 15 %) and the event read under 20 clients (23 %) are below it, and the ticket type read gains little, as research R102 expected. With a local PostgreSQL and a few rows the read already costs 1 to 2 ms, so the HTTP pipeline dominates. The correctness half of SC-1101 (the same bytes, one database read per time to live) is tested and passes. The finding goes back to the spec: measure against a database with network latency or a larger data set, or lower the target. `CachePerformanceTests` fails until then; it is excluded from CI.
+6. Crash between commit and invalidation and the partial partition keep the two bounds stated in ADR 0025 (research R101); a pushed invalidation from feature 012 could shorten them.
 
 ## Verification results (feature 006)
 
@@ -425,7 +447,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | INT-01 Background worker | Pass | `Application/Jobs/` (`ItemJob`, `ExpireOrdersJob`, `SettlePaymentsJob`, `PurgeIdempotencyJob`, `JobsOptions`, `JobTelemetry`), `Application/Orders/OrderSettlement.cs` (the one settlement path), `Infrastructure/Jobs/` (`JobHostedService`, `EfJobLeaseStore`, `EfJobItemFailureStore`, `EfJobWorkSource`, `EfIdempotencyPurger`, `JobLog`), migration `AddBackgroundJobs`; ADRs 0020, 0021; `docs/operations/jobs.md` | `OrderExpiryJobTests` (11), `PaymentSettlementJobTests` (7), `SettlementParityTests`, `JobTenantScopeTests`, `IdempotencyPurgeJobTests`, `TwoCopiesTests`, `PoisonItemTests`, `RunRetryTests`, `ShutdownTests` (5 stops mid-run), `JobLogScanTests`, `JobSettingsTests`, `JobReadinessTests`, `JobTelemetryTests`, `JobLeaseStoreTests` (50-round race), unit tests for each job, `OrderSettlement` and the backoff; a job runs with the lease, retries, backs off a poison item, and aborts and hands over on stop |
 | INT-03 External system integration | Pass | `Application/Abstractions/IPaymentGateway.cs`, `Infrastructure/Payments/HttpPaymentGateway.cs` (typed client with `AddResilienceHandler`: total timeout, GET-only retry, circuit breaker), `SimulatedPaymentGateway.cs`, `PaymentsOptions.cs`, `PaymentProviderHealthCheck.cs`; ADR 0019 | `HttpPaymentGatewayTests` against `FakePaymentProviderServer` (mappings, headers, minor units, no POST retry, GET retry, timeout, circuit opens and fails fast, readiness `Degraded` with 200), `OrdersCrossCuttingTests` (simulated provider), `StartupValidationTests` (`Simulated` refused outside Development and Testing, HTTPS, key) |
 | INT-02 Queue / messaging adapter | Pending | Feature 012 (RabbitMQ); seam: `IJobWorkSource` | Verify step runs when delivered |
-| INT-04 Cache adapter | Pending | Feature 011 (Redis); seams in `docs/integrations.md` | Verify step runs when delivered |
+| INT-04 Cache adapter | Pass | `Application/Caching/` (`IReadCache`, `CacheKeys`, `CachedReader`, `SingleFlight`, `CacheInvalidator`, `CacheOptions`, `CacheTelemetry`, `CachedVenueService`, `CachedEventService`, `CachedTicketTypeService`), `Infrastructure/Caching/` (`RedisReadCache`, `MemoryReadCache`, `CacheGuard`, `CircuitBreaker`, `CacheEpoch`, `EfCacheEpochStore`, `CacheHealthCheck`, `RedisOptions`), migration `AddCacheEpoch`, `docker-compose.yml` (`redis`), ADRs 0024 and 0025, `docs/integrations.md` | Verify step (an update invalidates the cached value): `CacheInvalidationTests`, `CacheRaceTests`; also `CacheHitMissTests`, `CacheTenantIsolationTests`, `CacheBurstTests`, `CacheLiveFiguresTests`, `CacheOutageTests`, `CacheHealthAndLogTests`, `CacheTelemetryTests`, `CacheSettingsStartTests`, `CacheEpochMigrationTests`; unit tests under `Application/Caching`; the whole integration suite also passes with `ACME_TEST_CACHE=redis` and `unreachable`
 | INT-06 Notification adapter | Pending | Feature 012 (Email + SMS); seam in `docs/integrations.md` | Verify step runs when delivered |
 | INT-07 Real-time support | Pending | Feature 012 (SignalR); seam in `docs/integrations.md` | Verify step runs when delivered |
 | INT-08 Cloud integrations behind interfaces | Pass | `docs/integrations.md` (the rule, the payment gateway as worked example, the five deferred seams), `docs/architecture.md` (whole-system diagram, Phase 2 seams), `Application/Abstractions/IPaymentGateway.cs` with `Infrastructure/Payments/*` | Closed by the absence of provider libraries in Domain and Application and the documented seams: `dotnet list package` and the `Directory.Packages.props` check (see Evidence runs); `LayerDependencyTests.Domain_assembly_references_no_package_or_other_layer` and `Application_depends_only_on_domain`. Limit: no test yet fails on a cloud library reference in Application (see Known gaps) |

@@ -9,6 +9,7 @@ using Acme.Ticketing.Domain.TicketTypes;
 using Acme.Ticketing.Domain.Venues;
 using Acme.Ticketing.Infrastructure.Idempotency;
 using Acme.Ticketing.Infrastructure.Jobs;
+using Acme.Ticketing.Infrastructure.Persistence.Configurations;
 using Microsoft.EntityFrameworkCore;
 
 namespace Acme.Ticketing.Infrastructure.Persistence;
@@ -58,6 +59,9 @@ public sealed class TicketingDbContext(DbContextOptions<TicketingDbContext> opti
 
     /// <summary>Items that failed on their last visit by a job, of the current tenant (research R72).</summary>
     public DbSet<JobItemFailure> JobItemFailures => Set<JobItemFailure>();
+
+    /// <summary>The one row that makes every kept cache answer unusable when raised (feature 011). Global, no tenant data.</summary>
+    public DbSet<CacheEpochRow> CacheEpoch => Set<CacheEpochRow>();
 
     /// <summary>Read per query by the tenant filter, so each context instance uses its own tenant.</summary>
     private Guid CurrentTenantId => tenantContext.TenantId;

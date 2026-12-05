@@ -21,7 +21,7 @@ dotnet tool restore                                  # dotnet-ef and reportgener
 dotnet reportgenerator -reports:"TestResults/**/coverage.cobertura.xml" -targetdir:coverage-report -reporttypes:"Html;JsonSummary" -assemblyfilters:"+Acme.Ticketing.Domain;+Acme.Ticketing.Application"   # gate: 80 % lines
 dotnet ef migrations add <Name> --project src/Acme.Ticketing.Infrastructure --startup-project src/Acme.Ticketing.Api --output-dir Persistence/Migrations
 dotnet ef migrations has-pending-model-changes --project src/Acme.Ticketing.Infrastructure --startup-project src/Acme.Ticketing.Api
-docker compose up -d                                 # from the repository root: PostgreSQL only; needs .env from .env.example
+docker compose up -d                                 # from the repository root: PostgreSQL and Redis; needs .env from .env.example
 ```
 
 Integration tests share one PostgreSQL container and run serially; tests that need other settings or an environment create their own `ApiFactory`. `dotnet ef migrations bundle` adds your runtime to the lock files: discard that change. README.md has setup, configuration and conventions; docs/architecture.md and docs/adr/ explain the design.

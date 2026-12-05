@@ -1,4 +1,5 @@
 using Acme.Ticketing.Application.Abstractions;
+using Acme.Ticketing.Application.Caching;
 using Acme.Ticketing.Application.Identity;
 using Acme.Ticketing.Domain.CheckIns;
 using Acme.Ticketing.Domain.Common;
@@ -12,6 +13,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Acme.Ticketing.Infrastructure.Persistence.Seeding;
 
@@ -111,7 +113,27 @@ public sealed partial class DevDataSeeder(
         await SeedEventVenuesAndTicketTypesAsync(cancellationToken);
         await SeedOrdersAsync(cancellationToken);
         await SeedCheckInsAsync(cancellationToken);
+        await InvalidateCacheAsync();
         return inserted;
+    }
+
+    /// <summary>
+    /// Replaces the venue, event and ticket type scopes of each seeded organizer, so a cache that outlived a restart cannot show answers from
+    /// before the seed (feature 011 research R108). A failure is handled by the invalidator and never stops the seeder.
+    /// </summary>
+    private async Task InvalidateCacheAsync()
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        if (!scope.ServiceProvider.GetRequiredService<IOptions<CacheOptions>>().Value.Enabled)
+        {
+            return;
+        }
+
+        var invalidator = scope.ServiceProvider.GetRequiredService<CacheInvalidator>();
+        foreach (var organizerId in VenueSamples.Select(v => v.OrganizerId).Append(DefaultOrganizerId).Distinct())
+        {
+            await invalidator.InvalidateAsync(CacheInvalidator.ScopesForSeeder(organizerId, organizerId == DefaultOrganizerId ? SeedEventIds : []));
+        }
     }
 
     private async Task SeedOrganizersAsync(CancellationToken cancellationToken)

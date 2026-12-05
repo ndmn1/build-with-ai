@@ -50,6 +50,7 @@ public class ApiFactory : WebApplicationFactory<Program>
     {
         _options = options;
         ConnectionString = options.ConnectionString ?? PostgresFixture.Current.ConnectionString;
+        CacheEnabled = bool.TryParse(EffectiveCacheSettings(options)["Cache:Enabled"], out var enabled) && enabled;
 
         // HTTPS base address: the app redirects plain HTTP outside Development (API-13).
         ClientOptions.BaseAddress = new Uri("https://localhost");
@@ -57,6 +58,9 @@ public class ApiFactory : WebApplicationFactory<Program>
     }
 
     public string ConnectionString { get; }
+
+    /// <summary>True when this copy runs with the read cache on, by the suite's cache mode or by its own settings (feature 011).</summary>
+    public bool CacheEnabled { get; }
 
     public InMemoryLogSink Logs { get; } = new();
 
@@ -119,6 +123,11 @@ public class ApiFactory : WebApplicationFactory<Program>
                 settings["Payments:ApiKey"] = "placeholder-test-key";
             }
 
+            foreach (var (key, value) in EffectiveCacheSettings(_options))
+            {
+                settings[key] = value;
+            }
+
             foreach (var (key, value) in _options.Settings)
             {
                 settings[key] = value;
@@ -170,7 +179,7 @@ public class ApiFactory : WebApplicationFactory<Program>
         {
             DbAdapter = DbAdapter.Postgres,
             SchemasToInclude = ["public"],
-            TablesToIgnore = [new Table("__EFMigrationsHistory")],
+            TablesToIgnore = [new Table("__EFMigrationsHistory"), new Table("cache_epoch")],
         });
         await _respawner.ResetAsync(connection);
 
@@ -180,8 +189,30 @@ public class ApiFactory : WebApplicationFactory<Program>
         }
 
         Payments.Reset();
+        if (CacheEnabled)
+        {
+            await PostgresFixture.Current.FlushRedisAsync();
+        }
+
         await TestData.InsertOrganizerAsync(ConnectionString, TestData.OrganizerA, "Default organizer");
         await TestData.InsertOrganizerAsync(ConnectionString, TestData.OrganizerB, "Organizer B");
+    }
+
+    /// <summary>The suite's cache mode (<c>ACME_TEST_CACHE</c>) as settings, then the test's own cache settings over it.</summary>
+    private static Dictionary<string, string?> EffectiveCacheSettings(ApiFactoryOptions options)
+    {
+        var settings = new Dictionary<string, string?> { ["Cache:Enabled"] = "false" };
+        foreach (var (key, value) in CacheTestMode.Settings(PostgresFixture.Current.RedisConnectionString))
+        {
+            settings[key] = value;
+        }
+
+        foreach (var (key, value) in options.Settings.Where(s => s.Key.StartsWith("Cache:", StringComparison.Ordinal)))
+        {
+            settings[key] = value;
+        }
+
+        return settings;
     }
 
     /// <summary>Lets a test choose the caller's IP address, which the in-memory server leaves empty.</summary>

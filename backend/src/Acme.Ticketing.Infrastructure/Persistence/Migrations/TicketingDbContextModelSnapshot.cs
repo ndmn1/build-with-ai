@@ -1304,6 +1304,32 @@ namespace Acme.Ticketing.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Acme.Ticketing.Infrastructure.Persistence.Configurations.CacheEpochRow", b =>
+                {
+                    b.Property<short>("Id")
+                        .HasColumnType("smallint")
+                        .HasColumnName("id");
+
+                    b.Property<long>("Epoch")
+                        .HasColumnType("bigint")
+                        .HasColumnName("epoch");
+
+                    b.HasKey("Id")
+                        .HasName("pk_cache_epoch");
+
+                    b.ToTable("cache_epoch", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_cache_epoch_single_row", "id = 1");
+                        });
+
+                    b.HasData(
+                        new
+                        {
+                            Id = (short)1,
+                            Epoch = 0L
+                        });
+                });
+
             modelBuilder.Entity("Acme.Ticketing.Domain.Audit.AuditRecord", b =>
                 {
                     b.HasOne("Acme.Ticketing.Domain.Organizers.Organizer", null)

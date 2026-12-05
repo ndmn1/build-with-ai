@@ -22,7 +22,11 @@ public sealed class InMemoryLogSink : ILogEventSink
 
     /// <summary>Warning-or-above events for one request: the "logged exactly once" check (API-07).</summary>
     public IReadOnlyList<LogEvent> ErrorsFor(string correlationId) =>
-        [.. ForCorrelationId(correlationId).Where(e => e.Level >= LogEventLevel.Warning)];
+        [.. ForCorrelationId(correlationId).Where(e => e.Level >= LogEventLevel.Warning && !IsCacheLine(e))];
+
+    /// <summary>The read cache's own warnings (it logs while a request runs and the cache is unreachable) are not the request's error (feature 011).</summary>
+    private static bool IsCacheLine(LogEvent logEvent) =>
+        logEvent.Properties.TryGetValue("SourceContext", out var source) && source.ToString().Contains(".Caching.", StringComparison.Ordinal);
 
     /// <summary>Waits briefly for events written after the response was sent (request logging runs last).</summary>
     public async Task<IReadOnlyList<LogEvent>> WaitForAsync(Func<IReadOnlyList<LogEvent>, bool> condition, TimeSpan? timeout = null)

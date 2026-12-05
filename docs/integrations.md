@@ -45,7 +45,7 @@ are suggestions that the feature adding the integration may change. Decisions ar
 | Integration (checklist item) | Interface | Provider folder | Development emulator | Tenant rule |
 |---|---|---|---|---|
 | Queue (`INT-02`), RabbitMQ; SQS / SNS can replace it | Message publisher: *to add (proposal)* in `Application/Abstractions`. Jobs already read their work through `IJobWorkSource` | `Infrastructure/Messaging/` *(proposal)* | RabbitMQ container in Compose | A message carries the tenant and the correlation ID; a consumer sets the tenant scope per message |
-| Cache (`INT-04`), memory + Redis | Existing reads: `IOrganizerDirectory`, `IVenueRepository` and `ITicketTypeRepository` reads, `IOrderRepository.GetTicketCountsAsync`, `IIdempotencyStore`, `IJobLeaseStore`; added as decorators | `Infrastructure/Caching/` *(proposal)* | Redis container in Compose | Every key starts with the tenant ID |
+| Cache (`INT-04`), memory + Redis (**built**, feature 011) | `IReadCache` in `Application/Caching`; the venue, event and ticket type services are decorated (`CachedVenueService`, `CachedEventService`, `CachedTicketTypeService`) | `Infrastructure/Caching/` | Redis container in Compose | Every key starts with the tenant ID |
 | Object storage (`INT-05`), S3-compatible | File storage: *to add (proposal)* | `Infrastructure/Storage/` *(proposal)* | MinIO container in Compose | Every path starts with the tenant ID |
 | Notifications (`INT-06`), email + SMS | Notification sender: *to add (proposal)*; the architecture notes name `IOrderNotifier` for orders | `Infrastructure/Notifications/` *(proposal)* | Fake providers that capture messages (no cloud account) | Recipient data is masked in logs (`Logging:Masking`); a send is tenant-scoped |
 | Real-time (`INT-07`), SignalR | Real-time notifier: *to add (proposal)* | `Infrastructure/Realtime/` *(proposal)* | In-process hub | Groups are tenant-scoped |
@@ -59,9 +59,18 @@ the job body unchanged. Per-message tenant scope uses the same `ITenantScopeFact
 
 ### Cache (`INT-04`)
 
-Decorate the reads named in the table; keep the lock and change paths reading the database. Keys are
-`<tenantId>:<what>:<id>` and every write invalidates its keys. The rate limiter's partition key is the
-seam for a shared limiter. Redis may also back `IIdempotencyStore` and `IJobLeaseStore`.
+Built in feature 011 as the second worked pattern after the payment gateway
+([ADR 0024](adr/0024-read-cache-as-service-decorators-with-scope-tokens.md),
+[ADR 0025](adr/0025-failure-and-recovery-of-the-read-cache.md)). The decorators sit over the **application
+services**, not the repositories, so the cached answer is the response the API sends. Keys are
+`{tenantId}:{module}:{entity}:{id}`; a write replaces the token of the scopes it affects and a read stores its
+answer only if the token it read under is still current. The cache is off by default (`Cache:Enabled`); with it
+off no cache code runs. The lock and change paths read the database. `StackExchange.Redis` is referenced only
+from Infrastructure (`StackExchange_Redis_is_referenced_only_from_infrastructure`).
+
+Still open seams: the rate limiter's partition key for a shared limiter, and Redis behind `IIdempotencyStore`
+and `IJobLeaseStore`; a first-level in-process cache could be added behind the same port together with a
+pushed invalidation (feature 012).
 
 ### Object storage (`INT-05`)
 
@@ -87,7 +96,7 @@ For each integration, adding a provider changes only Infrastructure (the provide
 | Integration | Unchanged |
 |---|---|
 | Queue | Domain; the three job bodies in `Application/Jobs`; controllers |
-| Cache | Domain; `EventService`, `VenueService`, `TicketTypeService`, `OrderService` (they see the same interfaces); controllers |
+| Cache | Domain; `EventService`, `VenueService`, `TicketTypeService`, `OrderService` (the decorators wrap them behind the same interfaces); controllers |
 | Object storage | Domain entities' existing fields; existing use cases; controllers |
 | Notifications | Domain; existing use case results (the call is added, no behaviour changes); controllers |
 | Real-time | Domain; existing use cases; controllers (the hub is a new endpoint) |
@@ -106,6 +115,7 @@ All are in [ArchitectureTests](../backend/tests/Acme.Ticketing.ArchitectureTests
 
 ## What is not yet guarded
 
-No test names cloud libraries. If someone adds an AWS SDK, RabbitMQ or Redis client package to
-Application, `Application_depends_only_on_domain` does not fail. The follow-up, listed in the report, is
-an architecture test that follows the Polly test and is added with the first Phase 2 adapter.
+No test names cloud libraries other than the ones above. `StackExchange_Redis_is_referenced_only_from_infrastructure`
+(feature 011) closed the follow-up for the Redis client. If someone adds an AWS SDK or a RabbitMQ client package
+to Application, `Application_depends_only_on_domain` does not fail; an architecture test that follows the Polly and
+Redis tests is added with each remaining adapter.

@@ -12,6 +12,7 @@ alternatives and the consequences, and links the files that implement it. The de
 | 004 | [research.md](../../specs/004-orders-purchase/research.md) | `R52`–`R67` |
 | 005 | [research.md](../../specs/005-background-workers/research.md) | `R68`–`R81` |
 | 006 | [research.md](../../specs/006-check-in/research.md) | `R82`–`R96` |
+| 011 | [research.md](../../specs/011-redis-cache/research.md) | `R98`–`R112` |
 
 Feature 007 (documentation and compliance closure) adds `R97`–`R111` in
 [its research](../../specs/007-docs-compliance-closure/research.md) and no ADR, because it changes no design.
@@ -41,6 +42,8 @@ Feature 007 (documentation and compliance closure) adds `R97`–`R111` in
 | [0021](0021-shared-settlement-and-item-backoff.md) | One settlement code path, poison-item backoff and a skew-tolerant clock | Accepted |
 | [0022](0022-check-in-as-append-only-record.md) | Check-in as an append-only record, derived ticket state and a ticket lock | Accepted |
 | [0023](0023-cursor-paging-and-refusal-statuses.md) | Cursor paging, refusals as 404 and 422, and lookups as POST | Accepted |
+| [0024](0024-read-cache-as-service-decorators-with-scope-tokens.md) | Read cache as service decorators with scope tokens | Accepted |
+| [0025](0025-failure-and-recovery-of-the-read-cache.md) | Failure and recovery of the read cache | Accepted |
 
 To add an ADR, copy the structure of an existing one, use the next number, and add a row here. When a
 decision is replaced, set the old ADR's status to `Superseded by NNNN` instead of deleting it.

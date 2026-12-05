@@ -5,6 +5,7 @@ using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.TicketTypes;
 using Acme.Ticketing.Application.Venues;
+using Acme.Ticketing.Infrastructure.Caching;
 using Acme.Ticketing.Infrastructure.CheckIns;
 using Acme.Ticketing.Infrastructure.Hosting;
 using Acme.Ticketing.Infrastructure.Idempotency;
@@ -99,6 +100,9 @@ public static class DependencyInjection
         // The payment provider behind IPaymentGateway, with its resilience handler and readiness check (INT-03).
         services.AddPayments(configuration);
         services.AddScoped<DevDataSeeder>();
+
+        // The optional read cache behind IReadCache: Redis or memory provider, guard, epoch and readiness check (INT-04).
+        services.AddReadCache(configuration);
 
         services.AddHostedService<DatabaseInitializerHostedService>();
 

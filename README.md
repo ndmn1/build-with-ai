@@ -37,8 +37,8 @@ From a fresh clone to a running, ready service:
 
 ```bash
 git config core.hooksPath .githooks          # enables the commit-message check
-cp .env.example .env                          # then set POSTGRES_PASSWORD in .env
-docker compose up -d                          # starts only PostgreSQL
+cp .env.example .env                          # then set POSTGRES_PASSWORD and REDIS_PASSWORD in .env
+docker compose up -d                          # starts PostgreSQL and Redis (the read cache, off unless you turn it on, see below)
 cd backend                                    # every dotnet command below runs from backend/
 dotnet tool restore                           # dotnet-ef and reportgenerator
 
@@ -50,6 +50,18 @@ dotnet run --project src/Acme.Ticketing.Api   # Development: applies migrations,
 ```
 
 `Timeout=5` makes a lost database show up on `/health/ready` within seconds.
+
+The read cache (venues, events, ticket types) is **off by default**. To use it locally, set the secret connection string
+(same password as `REDIS_PASSWORD`) and switch it on; to switch it off again, set `Cache:Enabled` to `false` or remove the key:
+
+```bash
+dotnet user-secrets set "Cache:Redis:ConnectionString" "localhost:6379,password=<REDIS_PASSWORD from .env>,abortConnect=false" \
+  --project src/Acme.Ticketing.Api
+dotnet run --project src/Acme.Ticketing.Api --Cache:Enabled=true --Cache:Provider=Redis
+```
+
+To see a hit, read the same event twice and watch the `cache.hits` counter of the `Acme.Ticketing.Cache` meter, or look at the keys with
+`docker compose exec redis redis-cli -a "$REDIS_PASSWORD" --no-auth-warning KEYS "*"` (keys start with the tenant ID; never log them).
 
 | URL | What |
 |---|---|
@@ -294,6 +306,26 @@ Three jobs run inside the API: `order-expiry`, `payment-settlement` and `idempot
 Run only the job tests with `dotnet test tests/Acme.Ticketing.IntegrationTests -c Release --filter "FullyQualifiedName~Jobs"`
 (a few take several seconds because they run the real loop).
 
+### Read cache (feature 011)
+
+Settings are in section `Cache` (defaults in `appsettings.json`). With `Cache:Enabled=false` (the default) no other `Cache` key is read or
+needed and the service behaves as before. Design: [ADR 0024](docs/adr/0024-read-cache-as-service-decorators-with-scope-tokens.md) and
+[ADR 0025](docs/adr/0025-failure-and-recovery-of-the-read-cache.md). Metrics, logs and readiness are in
+[specs/011-redis-cache/contracts/telemetry.md](specs/011-redis-cache/contracts/telemetry.md).
+
+| Key | Default | Valid values | Secret |
+|---|---|---|---|
+| `Cache:Enabled` | `false` | `true` turns the cache on | no |
+| `Cache:Provider` | `Redis` | `Redis`, or `Memory` (correct for one copy only; warns outside Development) | no |
+| `Cache:TtlSeconds` | `300` | 1 – 86 400; how long a kept answer lives | no |
+| `Cache:OperationTimeoutMilliseconds` | `200` | 10 – 5 000; the longest the service waits for the cache before reading the database | no |
+| `Cache:EpochCheckSeconds` | `2` | 1 – 60; how often a copy re-reads the database epoch | no |
+| `Cache:Breaker:FailuresBeforeOpen` / `OpenSeconds` | `5` / `15` | 1 – 100 / 1 – 600 | no |
+| `Cache:Redis:ConnectionString` | — | required and parseable when enabled with `Redis`; the message names the key, never the value | **yes**: user secrets locally (`dotnet user-secrets set Cache:Redis:ConnectionString …`), `Cache__Redis__ConnectionString` from a secret store when deployed |
+
+The integration suite can run with the cache on or on but unreachable: set `ACME_TEST_CACHE=redis` or `ACME_TEST_CACHE=unreachable`
+(CI runs both). The cache performance test (`Category=Performance`, `CachePerformanceTests`) runs locally only.
+
 `Tenancy:DefaultTenantId` was removed in feature 002: the organizer now comes from the credential's
 `tenant_id` claim, and a leftover value is ignored. Organizers live in the `organizers` table; add,
 rename, suspend and reactivate them with the SQL in [docs/operations/organizers.md](docs/operations/organizers.md).
@@ -309,8 +341,8 @@ Identity__Claims__Roles=roles                     # if the provider names the ro
 Cors__AllowedOrigins__0=https://portal.acme.example   # only if a browser calls the API directly
 ```
 
-Docker Compose reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` and `POSTGRES_PORT` from
-`.env`. No secret is stored in source, `appsettings*.json` or the Dockerfile. The three secret settings, where a
+Docker Compose reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `REDIS_PASSWORD` and `REDIS_PORT` from
+`.env`. No secret is stored in source, `appsettings*.json` or the Dockerfile. The four secret settings, where a
 deployed environment gets them and how to rotate them are in [docs/operations/secrets.md](docs/operations/secrets.md).
 
 ## Project structure
@@ -321,7 +353,7 @@ backend/
   src/
     Acme.Ticketing.Domain/          entities and their rules (events, venues, orders, check-ins, audit); no framework or database references
     Acme.Ticketing.Application/     use cases (EventService, VenueService, TicketTypeService, OrderService, OrderSettlement, CheckInService), jobs, commands, responses, abstractions
-    Acme.Ticketing.Infrastructure/  EF Core + PostgreSQL, migrations, row locks, tenancy, interceptors, time zones, seeding, payment gateways, idempotency store, job hosting and lease store
+    Acme.Ticketing.Infrastructure/  EF Core + PostgreSQL, migrations, row locks, tenancy, interceptors, time zones, seeding, payment gateways, idempotency store, job hosting and lease store, read cache (Redis and memory)
     Acme.Ticketing.Api/             controllers, request DTOs + validators, middleware, security, observability
   tests/
     Acme.Ticketing.UnitTests/         domain rules and services (NSubstitute, FakeTimeProvider)

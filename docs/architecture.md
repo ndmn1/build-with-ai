@@ -31,7 +31,7 @@ flowchart TB
     DB[("PostgreSQL<br/>data, audit_records, check_ins,<br/>job_leases, idempotency")]
 
     Q["Queue (INT-02)<br/>RabbitMQ"]
-    C["Cache (INT-04)<br/>memory + Redis"]
+    C["Read cache (INT-04)<br/>memory + Redis, feature 011"]
     S["Object storage (INT-05)<br/>S3-compatible"]
     N["Notifications (INT-06)<br/>email + SMS"]
     R["Real-time (INT-07)<br/>SignalR"]
@@ -430,12 +430,12 @@ with no change to Domain or to existing use cases. [integrations.md](integration
 the five cloud integrations (interface, provider folder, emulator, tenant rule, what stays unchanged).
 `ICorrelationContext` is the value message publishers will forward. The seams left by features 002 to 006:
 
-- **Cache (`INT-04`)**: a cached decorator of `IOrganizerDirectory`, invalidated on suspension so it
-  keeps "next request" semantics; the rate limiter's partition key function, for a shared Redis-backed
-  limiter instead of per-instance counters; and, from feature 003, cached decorators of the venue and
-  ticket type reads (`IVenueRepository.GetByIdAsync`/`SearchAsync`, `ITicketTypeRepository`), with
-  tenant-scoped keys and invalidation on each write. The lock and change paths must keep reading the
-  database.
+- **Cache (`INT-04`)**: built in feature 011 for venues, events and ticket types as decorators of the
+  application services ([ADR 0024](adr/0024-read-cache-as-service-decorators-with-scope-tokens.md),
+  [ADR 0025](adr/0025-failure-and-recovery-of-the-read-cache.md)): tenant-first keys, invalidation by replacing a
+  scope token, compare-and-store, live ticket counts, a database epoch for recovery. Still open: a cached
+  decorator of `IOrganizerDirectory` (invalidated on suspension to keep "next request" semantics) and the rate
+  limiter's partition key function, for a shared Redis-backed limiter instead of per-instance counters.
 - **Object storage (`INT-05`)**: `Venue` can gain an image reference without changing existing fields.
 - **Service-to-service auth (`SEC-03`)**: permission policies don't care where a permission comes from,
   so a handler that maps client-credentials scopes to the same `Permissions` sits next to
@@ -473,6 +473,8 @@ Each decision is an ADR in [adr/](adr/README.md).
 | [0021](adr/0021-shared-settlement-and-item-backoff.md) | One settlement path, item backoff, skew-tolerant clock | Requests and jobs behave the same and a bad item cannot block the rest |
 | [0022](adr/0022-check-in-as-append-only-record.md) | Check-in as an append-only record, derived state | One valid scan admits a ticket and history is never rewritten |
 | [0023](adr/0023-cursor-paging-and-refusal-statuses.md) | Cursor paging, refusals as 404 and 422, lookups as POST | Replays of a refusal are identical and codes stay out of URLs |
+| [0024](adr/0024-read-cache-as-service-decorators-with-scope-tokens.md) | Read cache as service decorators with scope tokens | A cached answer is never older than an acknowledged write, and the cache can be off |
+| [0025](adr/0025-failure-and-recovery-of-the-read-cache.md) | Failure and recovery of the read cache | A slow or dead Redis changes no answer, and recovery needs no operator |
 
 ## Delivery
 

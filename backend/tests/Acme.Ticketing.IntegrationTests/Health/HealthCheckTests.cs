@@ -40,7 +40,7 @@ public sealed class HealthCheckTests(ApiFactory factory) : IntegrationTestBase(f
         var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         body["status"]!.GetValue<string>().ShouldBe("Healthy");
         var checks = body["checks"]!.AsObject();
-        checks.Select(c => c.Key).ShouldBe(["database", "payment-provider"], ignoreOrder: true);
+        checks.Select(c => c.Key).ShouldBe(Factory.CacheEnabled ? ["database", "payment-provider", "cache"] : ["database", "payment-provider"], ignoreOrder: true);
         foreach (var check in checks)
         {
             check.Value!["status"]!.GetValue<string>().ShouldBe("Healthy");

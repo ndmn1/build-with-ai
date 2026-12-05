@@ -1,5 +1,6 @@
 using Acme.Ticketing.Application.Abstractions;
 using Acme.Ticketing.Application.Audit;
+using Acme.Ticketing.Application.Caching;
 using Acme.Ticketing.Application.CheckIns;
 using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Application.Identity;
@@ -25,9 +26,7 @@ public static class DependencyInjection
         services.AddScoped<ICurrentUser>(sp => sp.GetRequiredService<CurrentUser>());
         services.AddScoped<TenantContext>();
         services.AddScoped<ITenantContext>(sp => sp.GetRequiredService<TenantContext>());
-        services.AddScoped<IEventService, EventService>();
-        services.AddScoped<IVenueService, VenueService>();
-        services.AddScoped<ITicketTypeService, TicketTypeService>();
+        AddCatalogServices(services);
         services.AddScoped<IAuditRecordService, AuditRecordService>();
         services.AddScoped<IOrderSettlement, OrderSettlement>();
         services.AddScoped<IOrderService, OrderService>();
@@ -56,4 +55,40 @@ public static class DependencyInjection
         services.AddScoped<PurgeIdempotencyJob>();
         return services;
     }
+
+    /// <summary>
+    /// The three catalog services and the optional read cache (feature 011). The concrete services are registered as themselves; when
+    /// <c>Cache:Enabled</c> is true each interface resolves to its caching decorator, otherwise to the concrete service, so "off" is
+    /// exactly the code that ran before (research R97, FR-1114). The cache port itself is registered by Infrastructure.
+    /// </summary>
+    private static void AddCatalogServices(IServiceCollection services)
+    {
+        services.AddOptions<CacheOptions>().BindConfiguration(CacheOptions.SectionName).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<CacheOptions>, CacheOptionsValidator>();
+        services.AddSingleton<CacheTelemetry>();
+        services.AddSingleton<SingleFlight>();
+        services.AddScoped<CachedReader>();
+        services.AddScoped<CacheInvalidator>();
+
+        services.AddScoped<EventService>();
+        services.AddScoped<VenueService>();
+        services.AddScoped<TicketTypeService>();
+        services.AddScoped<IEventService>(sp => CacheEnabled(sp)
+            ? new CachedEventService(sp.GetRequiredService<EventService>(), sp.GetRequiredService<ITenantContext>(), sp.GetRequiredService<CachedReader>(), sp.GetRequiredService<CacheInvalidator>())
+            : sp.GetRequiredService<EventService>());
+        services.AddScoped<IVenueService>(sp => CacheEnabled(sp)
+            ? new CachedVenueService(sp.GetRequiredService<VenueService>(), sp.GetRequiredService<ITenantContext>(), sp.GetRequiredService<CachedReader>(), sp.GetRequiredService<CacheInvalidator>())
+            : sp.GetRequiredService<VenueService>());
+        services.AddScoped<ITicketTypeService>(sp => CacheEnabled(sp)
+            ? new CachedTicketTypeService(
+                sp.GetRequiredService<TicketTypeService>(),
+                sp.GetRequiredService<ITenantContext>(),
+                sp.GetRequiredService<CachedReader>(),
+                sp.GetRequiredService<CacheInvalidator>(),
+                sp.GetRequiredService<IOrderRepository>(),
+                sp.GetRequiredService<TimeProvider>())
+            : sp.GetRequiredService<TicketTypeService>());
+    }
+
+    private static bool CacheEnabled(IServiceProvider services) => services.GetRequiredService<IOptions<CacheOptions>>().Value.Enabled;
 }
