@@ -71,6 +71,10 @@ Every `/api/v1` operation needs a JWT bearer token (`/health/*` and the Swagger 
 user secrets, and `appsettings.Development.json` already names its issuer (`dotnet-user-jwts`) and the
 audience (`acme-ticketing-api`). Signing keys are refused outside Development and Testing.
 
+The first `dotnet user-jwts create` writes the signing key to your user secrets. A service that was already
+running does not have it, so **restart the service after creating the first token** (otherwise every request
+answers `401`).
+
 From `backend/`, one token per role (organizer IDs are the development seed organizers):
 
 ```bash

@@ -5,8 +5,7 @@ whose `Applies?` is **Yes** (54 items), as required by `OPS-04`. Each feature up
 items pass their "How to verify" step.
 
 - **Last updated**: 2026-12-05, feature [007-docs-compliance-closure](../specs/007-docs-compliance-closure/spec.md)
-- **Where**: 53 of the 54 `Yes` items pass; `DEL-05` is Partial until one README step is run (see its row and
-  [Known gaps and follow-ups](#known-gaps-and-follow-ups)).
+- **Where**: all 54 `Yes` items pass.
 - **Evidence**: the runs of feature 007 are in [Evidence runs (feature 007)](#evidence-runs-feature-007). Earlier
   features' verification tables below are kept as history. CI: the GitHub Actions `ci` workflow run 46494457777
   on `main` at `3252496` (feature 002; `build-test`, `security` and `image` successful). Features 003 to 007 were
@@ -19,8 +18,8 @@ scheduled), **Pending** (scheduled in a later feature).
 
 | Status | Count | Items |
 |---|---|---|
-| Pass | 53 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-04–08, DAT-01–06, INT-01, INT-03, INT-08, OBS-01–06, TST-01–05, DEL-01, DEL-02, OPS-04 |
-| Partial | 1 | DEL-05 |
+| Pass | 54 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-04–08, DAT-01–06, INT-01, INT-03, INT-08, OBS-01–06, TST-01–05, DEL-01, DEL-02, DEL-05, OPS-04 |
+| Partial | 0 | none |
 | Pending | 0 | none |
 
 ## Not counted
@@ -65,7 +64,7 @@ feature 007 (documents only; nothing under `backend/` changed). "CI" means the p
 | ID diff (`OPS-04`) | script comparing the checklist with this report | the 54 `Applies?: Yes` IDs equal the IDs in the item tables; 54 + 11 = 65 | local only | 2026-12-05 |
 | Link check | script over `README.md` and `docs/**/*.md`: each relative link resolves, each `#anchor` matches a heading | all links resolve | local only | 2026-12-05 |
 | Path and test names | script: every backticked path and test class in the item tables exists | all exist (shorthand paths are relative to `backend/src/Acme.Ticketing.<Layer>`, as stated in "Item status"; wildcard and "Create/Get/…" shorthand entries checked by hand) | local only | 2026-12-05 |
-| README from a copy of the tree | copy of the working tree (tracked and untracked, no ignored files) in an empty directory outside the repository: `dotnet restore --locked-mode`, build, tests as in README "Build, test and checks" | Pass for the build and test steps: restore, format, build (0 warnings), 668 unit, 10 architecture and 1149 integration tests passed, coverage report generated. The *Getting started* steps (Compose, user secret, run) were not repeated: see Known gaps and the `DEL-05` row | local | 2026-12-05 |
+| README from a copy of the tree | copy of the working tree (tracked and untracked, no ignored files) in an empty directory outside the repository: `dotnet restore --locked-mode`, build, tests as in README "Build, test and checks" | Pass: restore, format, build (0 warnings), 668 unit, 10 architecture and 1149 integration tests passed, coverage report generated. The *Getting started* steps were also run in an isolated copy (own Compose project, port 5433, own user-secrets ID): PostgreSQL started, the user secret was set, `/health/live` and `/health/ready` returned 200, Swagger 200, `/api/v1/events` 401 without a token and 200 with a `dotnet user-jwts` token after one restart. Gap found and fixed in the README: the service must be restarted after the first token is created | local | 2026-12-05 |
 | Quickstart walkthrough (T034) | `specs/007-docs-compliance-closure/quickstart.md` sections 1 to 5 | §1 only the allowed files changed; §3 scans clean, settings files hold no secret, the secrets table equals the README's three secret settings; §4 Domain has no package, Application the three known ones, 10 architecture tests pass; §5 54 IDs equal, 54 + 11 = 65, the standard checks match the rows above. §2 step 1 was run only for the build and test steps (see the `DEL-05` row) | local | 2026-12-05 |
 
 **Limits:** same machine and user profile, so a tool cached outside the repository could hide a gap; this is a
@@ -77,15 +76,11 @@ live read of a secret from a real store waits for a deployed environment (Phase 
 Non-documentation changes found while closing the four items; none is done in feature 007, which edits
 no code, pipeline or settings (FR-002).
 
-1. **README "Getting started" from a clean copy.** Starting PostgreSQL with Docker Compose, setting the
-   connection string as a user secret and running the service were not repeated from the copy, because
-   the run would write a local password and a user secret; `DEL-05` stays Partial until a person runs
-   those steps (or says to) and the result is recorded here.
-2. Add an image secret scan to the `image` job of `.github/workflows/ci.yml`.
-3. Add an architecture test that Application and Domain reference no cloud, queue, cache or storage library,
+1. Add an image secret scan to the `image` job of `.github/workflows/ci.yml`.
+2. Add an architecture test that Application and Domain reference no cloud, queue, cache or storage library,
    following `Polly_and_http_resilience_are_referenced_only_from_infrastructure`; do it with the first Phase 2 adapter.
-4. Detect placeholder secret values at startup (for example `change-me`), if wanted.
-5. Add a link check and a settings-table check to CI, if wanted.
+3. Detect placeholder secret values at startup (for example `change-me`), if wanted.
+4. Add a link check and a settings-table check to CI, if wanted.
 
 ## Verification results (feature 006)
 
@@ -492,5 +487,5 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | DEL-01 Local development environment | Pass | `docker-compose.yml` (PostgreSQL only by default), `.env.example`, `README.md` | `docker compose` config; quickstart walkthrough run by hand, see "Quickstart walkthrough (T087)" above (§1 ready in 36 s) |
 | DEL-02 Docker image after a successful build | Pass | `Dockerfile` (chiseled, digest-pinned, non-root), `image` job `needs: [build-test, security]` | CI `image` job (runs only after `build-test` and `security`); local `docker inspect`; container smoke run |
-| DEL-05 README and architecture docs | Partial | `README.md` (settings table reconciled with every options class, structure, links to the new documents), `docs/architecture.md` (whole-system diagram, key decisions linking ADR 0001–0023, seams), `docs/adr/README.md` (research ranges `R1`–`R96`, 23 rows), `docs/operations/*.md` | Settings, structure and links reconciled with the code (settings inventory, link check; see Evidence runs). A copy of the tree restores, builds and passes the documented test commands. Remaining: the *Getting started* steps (Compose, user secret, run) were not repeated from the copy; see Known gaps. Limit: same machine and profile |
+| DEL-05 README and architecture docs | Pass | `README.md` (settings table reconciled with every options class, structure, links to the new documents, restart note for the first token), `docs/architecture.md` (whole-system diagram, key decisions linking ADR 0001–0023, seams), `docs/adr/README.md` (research ranges `R1`–`R96`, 23 rows), `docs/operations/*.md` | README steps proven from a copy of the tree and every setting, link and structure entry reconciled (see Evidence runs): the build and test commands pass, and Getting started brings the service up and answers an authenticated request. Limit: same machine and profile, not a second machine |
 | OPS-04 Compliance report | Pass | This file (summary, not-counted table, evidence runs, item tables, known gaps) | The ID set of this report equals the checklist's `Yes` set, checked by a diff (see Evidence runs); 54 + 11 not counted = 65. Self-referential: the row names the diff, not itself, as its check |
