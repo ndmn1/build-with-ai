@@ -6,14 +6,62 @@ describes how the code is organised and how a request flows through it. The deci
 are recorded as ADRs in [adr/](adr/README.md), and the requirements in
 [backend-scaffold-checklist.md](../backend-scaffold-checklist.md).
 
+## The whole system
+
+```mermaid
+flowchart TB
+    Client["Clients<br/>organizer portal, storefront, door app (web/, feature 008+)"]
+    IdP["Identity provider<br/>publishes the token signing keys"]
+    Pay["Payment provider<br/>(external HTTP API)"]
+
+    subgraph Api["Acme.Ticketing.Api (one process)"]
+        direction TB
+        MW["Request path, in order: correlation ID, security headers, request logging, error handling,<br/>routing, CORS, authentication, request identity, rate limiter, body limit, timeout,<br/>authorization, idempotency, controllers"]
+        APP["Application: use cases, jobs, interfaces"]
+        DOM["Domain: entities and rules"]
+        INF["Infrastructure: EF Core, payment client, job hosting"]
+        JOBS["In-process jobs: order-expiry, payment-settlement, idempotency-purge<br/>(one database lease per job)"]
+        MW --> APP --> DOM
+        INF --> APP
+        INF --> DOM
+        JOBS --> APP
+        INF --- JOBS
+    end
+
+    DB[("PostgreSQL<br/>data, audit_records, check_ins,<br/>job_leases, idempotency")]
+
+    Q["Queue (INT-02)<br/>RabbitMQ"]
+    C["Cache (INT-04)<br/>memory + Redis"]
+    S["Object storage (INT-05)<br/>S3-compatible"]
+    N["Notifications (INT-06)<br/>email + SMS"]
+    R["Real-time (INT-07)<br/>SignalR"]
+
+    Client -->|"/api/v1, bearer token"| MW
+    IdP -.->|"token validation keys"| MW
+    INF --> DB
+    INF -->|"IPaymentGateway"| Pay
+    INF -.-> Q
+    INF -.-> C
+    INF -.-> S
+    INF -.-> N
+    INF -.-> R
+
+    classDef later stroke-dasharray:5 5,fill:none
+    class Q,C,S,N,R later
+```
+
+Solid arrows exist today. Dashed boxes are the Phase 2 seams, not built; [integrations.md](integrations.md)
+lists the interface, provider folder and emulator for each. The jobs run in the API process and
+coordinate through the database, so several copies of the service do not run a job twice.
+
 ## Layers and dependency direction
 
 ```mermaid
 flowchart LR
     Api["Acme.Ticketing.Api<br/>controllers, request DTOs + validators,<br/>middleware, security, observability"]
-    App["Acme.Ticketing.Application<br/>EventService, VenueService, TicketTypeService,<br/>AuditRecordService, identity holders,<br/>roles + permissions, repository and context abstractions"]
-    Dom["Acme.Ticketing.Domain<br/>Event (root of its TicketTypes), Venue, Organizer,<br/>AuditRecord and their rules; ISO reference tables;<br/>Entity, ITenantOwned, ISoftDeletable, IAuditable"]
-    Inf["Acme.Ticketing.Infrastructure<br/>EF Core + PostgreSQL, migrations, row locks,<br/>interceptors, organizer directory, NodaTime<br/>time zone catalog, seeding"]
+    App["Acme.Ticketing.Application<br/>EventService, VenueService, TicketTypeService, OrderService,<br/>OrderSettlement, CheckInService, AuditRecordService, jobs,<br/>identity holders, roles + permissions, abstractions"]
+    Dom["Acme.Ticketing.Domain<br/>Event (root of its TicketTypes), Venue, Organizer, Order,<br/>CheckIn, AuditRecord and their rules; ISO reference tables;<br/>Entity, ITenantOwned, ISoftDeletable, IAuditable"]
+    Inf["Acme.Ticketing.Infrastructure<br/>EF Core + PostgreSQL, migrations, row locks, interceptors,<br/>organizer directory, payment gateways, idempotency store,<br/>job hosting + lease store, NodaTime time zones, seeding"]
 
     Api --> App --> Dom
     Inf --> App
@@ -28,11 +76,13 @@ flowchart LR
   spans them. `Venue.Create` / `venue.Update` enforce the venue rules. `CountryCodes` and `CurrencyCodes`
   are the ISO tables those rules use ([0016](adr/0016-reference-data-and-money.md)). `Organizer` (the
   tenant) and the append-only `AuditRecord` are created only through their factories.
-- **Application** holds use cases (`EventService`, `VenueService`, `TicketTypeService`, `AuditRecordService`), the identity model
-  (`Permissions`, `Roles`, `RolePermissions`, and the scoped `TenantContext` / `CurrentUser` holders) and
-  the interfaces Infrastructure implements: `IRepository<T>`, `IEventRepository`, `IVenueRepository`,
-  `ITicketTypeRepository`, `IAuditRecordReader`, `IOrganizerDirectory`, `IUnitOfWork`, `ITimeZoneCatalog`,
-  `ITenantContext`, `ICurrentUser`, `ICorrelationContext`.
+- **Application** holds use cases (`EventService`, `VenueService`, `TicketTypeService`, `AuditRecordService`,
+  `OrderService`, `OrderSettlement`, `CheckInService`, `CheckInQueryService`), the jobs (`Application/Jobs`), the identity
+  model (`Permissions`, `Roles`, `RolePermissions`, and the scoped `TenantContext` / `CurrentUser` holders) and the interfaces
+  Infrastructure implements: `IRepository<T>`, `IEventRepository`, `IVenueRepository`, `ITicketTypeRepository`,
+  `IOrderRepository`, `ICheckInRepository`, `IAuditRecordReader`, `IOrganizerDirectory`, `IUnitOfWork`, `ITimeZoneCatalog`,
+  `ITenantContext`, `ICurrentUser`, `ICorrelationContext`, `IPaymentGateway`, `IIdempotencyStore`, `IJobLeaseStore`,
+  `IJobWorkSource`.
 - **Infrastructure** implements them with EF Core and PostgreSQL. Provider-specific code (Npgsql,
   PostgreSQL error codes, row-lock SQL, generated columns, Npgsql tracing) lives only here, and so does
   NodaTime, whose embedded IANA database backs `ITimeZoneCatalog`.
@@ -68,7 +118,8 @@ flowchart TD
     RL[Rate limiter<br/>user:&lt;sub&gt; or ip:&lt;address&gt;; 429 + Retry-After] --> K
     K[RequestBodyLimitMiddleware<br/>413 over the limit; endpoint override] --> L
     L[Request timeouts<br/>504 after RequestLimits:TimeoutSeconds] --> AZ
-    AZ[Authorization<br/>401 no user; 403 missing permission or inactive organizer] --> M
+    AZ[Authorization<br/>401 no user; 403 missing permission or inactive organizer] --> ID
+    ID[IdempotencyMiddleware<br/>Idempotency-Key on place, pay, refund and check-in] --> M
     M[Controllers:<br/>allowed-query filter → model binding → validation filter → action → envelope filter]
 ```
 
@@ -119,10 +170,11 @@ flowchart LR
 - The organizer comes only from the validated `tenant_id` claim; headers, query, route and body are
   never read. Reading `TenantId` before it is set throws, so a query never runs unscoped.
 - Each operation names one permission (`events:read`, `events:write`, `audit:read`, `venues:read`,
-  `venues:write`, `ticket-types:read`, `ticket-types:write`) with
+  `venues:write`, `ticket-types:read`, `ticket-types:write`, `orders:read`, `orders:buy`, `orders:refund`,
+  `check-ins:read`, `check-ins:write`) with
   `[Authorize(Policy = ...)]`; the policy also requires the organizer to be on the `organizers` list and
   active. The role table exists only in `RolePermissions` ([0012](adr/0012-tenant-from-claims-permission-policies-organizers.md)).
-- **Work outside a request** (the development seeder now, background workers in 005) creates a scope per
+- **Work outside a request** (the development seeder and the background jobs of feature 005) creates a scope per
   organizer and calls `TenantContext.Use(organizerId)` before touching data; the actor stays `system`
   unless it calls `CurrentUser.Use`, and the correlation ID is a generated UUID v7.
 
@@ -372,10 +424,11 @@ POST /events/{eventId}/check-ins   (401 → 429 → 403 → Idempotency-Key → 
 ## Phase 2 seams
 
 Phase 2 items (queue, cache, object storage, notifications, real-time, service-to-service auth) are not
-built yet. Each will be added the same way the database was: an interface in
+built yet. Each will be added the same way the database and the payment gateway were: an interface in
 `Application/Abstractions`, an implementation in Infrastructure registered in `AddInfrastructure`,
-with no change to Domain or to existing use cases. `ICorrelationContext` is the value message
-publishers will forward. Feature 002 leaves three more seams:
+with no change to Domain or to existing use cases. [integrations.md](integrations.md) has the table of
+the five cloud integrations (interface, provider folder, emulator, tenant rule, what stays unchanged).
+`ICorrelationContext` is the value message publishers will forward. The seams left by features 002 to 006:
 
 - **Cache (`INT-04`)**: a cached decorator of `IOrganizerDirectory`, invalidated on suspension so it
   keeps "next request" semantics; the rate limiter's partition key function, for a shared Redis-backed
@@ -390,6 +443,36 @@ publishers will forward. Feature 002 leaves three more seams:
 - **Audited actions that are not CRUD** (refunds): an Application `IAuditTrail.Record(...)` that adds an
   `AuditRecord.Create(...)` to the current unit of work. Price changes need none: they are
   `ticket-type.updated` records with the old and new price.
+
+## Key decisions
+
+Each decision is an ADR in [adr/](adr/README.md).
+
+| ADR | Decision | Why |
+|---|---|---|
+| [0001](adr/0001-clean-architecture-and-composition-roots.md) | Clean Architecture, one composition root per layer | Dependencies point inward and tests can enforce it |
+| [0002](adr/0002-controllers-over-minimal-apis.md) | Controllers, not minimal APIs | Per-version OpenAPI, the `data + meta` envelope and ProblemDetails apply to every endpoint from one place |
+| [0003](adr/0003-service-per-resource-without-mediator.md) | One service per resource, no mediator | The request → command → entity → response flow is explicit and easy to unit test |
+| [0004](adr/0004-body-version-optimistic-concurrency.md) | Version in the request body | A stale edit gets 409 and nothing is lost |
+| [0005](adr/0005-named-query-filters-for-tenant-and-soft-delete.md) | Named query filters for tenant and soft delete | Every query is scoped, and a reviewed case can drop one filter |
+| [0006](adr/0006-database-provider-switch-and-migrations.md) | One database provider switch, EF Core migrations | The provider is one setting and schema changes are versioned |
+| [0007](adr/0007-strict-utc-timestamps.md) | Strict UTC timestamps | No ambiguity about time zones in input or output |
+| [0008](adr/0008-swashbuckle-with-asp-versioning.md) | Swashbuckle with Asp.Versioning | Versioned API documents from the code |
+| [0009](adr/0009-test-stack-shouldly-archunitnet-respawn.md) | xUnit v3, Shouldly, NSubstitute, Testcontainers, Respawn, ArchUnitNET | Real PostgreSQL in tests and architecture rules as tests |
+| [0010](adr/0010-chiseled-image-and-gitleaks-cli.md) | Chiseled non-root image, gitleaks CLI | Small attack surface and a secret scan of the full history |
+| [0011](adr/0011-jwt-bearer-from-settings-and-local-tokens.md) | JWT bearer from settings, local tokens from `dotnet user-jwts` | Same validation code locally and deployed |
+| [0012](adr/0012-tenant-from-claims-permission-policies-organizers.md) | Tenant from claims, permission policies, organizer list | The client cannot choose its tenant |
+| [0013](adr/0013-audit-trail-interceptor-and-append-only-triggers.md) | Audit by SaveChanges interceptor, append-only triggers | The record is written in the same transaction and cannot be edited |
+| [0014](adr/0014-rate-limiting-and-cors.md) | Built-in rate limiting, allow-list CORS | Per-user limits and no browser origin by default |
+| [0015](adr/0015-capacity-row-locks.md) | Row locks in a fixed order | The venue capacity rule holds under concurrency without deadlocks |
+| [0016](adr/0016-reference-data-and-money.md) | Reference data in code, embedded time zones, exact prices | The image has no OS time zone data and money needs exact decimals |
+| [0017](adr/0017-idempotency-keys.md) | Idempotency keys as middleware over a committed claim row | A retried purchase never repeats |
+| [0018](adr/0018-order-holds-and-availability.md) | Order holds, computed availability, extended lock order | Overselling is impossible and no timer is needed for expiry |
+| [0019](adr/0019-payment-gateway-and-unknown-outcomes.md) | Payment gateway, unknown outcomes | A customer is never charged twice |
+| [0020](adr/0020-in-process-jobs-with-database-lease.md) | In-process jobs with a database lease | Several copies do not run a job twice, with no extra infrastructure |
+| [0021](adr/0021-shared-settlement-and-item-backoff.md) | One settlement path, item backoff, skew-tolerant clock | Requests and jobs behave the same and a bad item cannot block the rest |
+| [0022](adr/0022-check-in-as-append-only-record.md) | Check-in as an append-only record, derived state | One valid scan admits a ticket and history is never rewritten |
+| [0023](adr/0023-cursor-paging-and-refusal-statuses.md) | Cursor paging, refusals as 404 and 422, lookups as POST | Replays of a refusal are identical and codes stay out of URLs |
 
 ## Delivery
 

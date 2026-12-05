@@ -1,10 +1,20 @@
 # Architecture Decision Records
 
 Significant decisions for the Acme.Ticketing backend. Each ADR records the context, the decision, the
-alternatives and the consequences, and links the files that implement it. The decisions come from
-[research.md](../../specs/001-foundation-events-crud/research.md) of feature 001 (IDs `R1`–`R22`) and
-[research.md](../../specs/002-tenancy-auth-audit/research.md) of feature 002 (IDs `R23`–`R37`) and
-[research.md](../../specs/003-venues-ticket-types/research.md) of feature 003 (IDs `R38`–`R51`).
+alternatives and the consequences, and links the files that implement it. The decisions come from the
+`research.md` of each feature:
+
+| Feature | Research | IDs |
+|---|---|---|
+| 001 | [research.md](../../specs/001-foundation-events-crud/research.md) | `R1`–`R22` |
+| 002 | [research.md](../../specs/002-tenancy-auth-audit/research.md) | `R23`–`R37` |
+| 003 | [research.md](../../specs/003-venues-ticket-types/research.md) | `R38`–`R51` |
+| 004 | [research.md](../../specs/004-orders-purchase/research.md) | `R52`–`R67` |
+| 005 | [research.md](../../specs/005-background-workers/research.md) | `R68`–`R81` |
+| 006 | [research.md](../../specs/006-check-in/research.md) | `R82`–`R96` |
+
+Feature 007 (documentation and compliance closure) adds `R97`–`R111` in
+[its research](../../specs/007-docs-compliance-closure/research.md) and no ADR, because it changes no design.
 
 | Number | Title | Status |
 |---|---|---|

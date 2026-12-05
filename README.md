@@ -7,7 +7,10 @@ The API is an ASP.NET Core 10 Web API built with Clean Architecture. Feature 001
 foundation (settings, error format, logging, tracing, health, CI, container image) and **Events**,
 the reference create/read/list/update/delete resource. Feature 002 adds sign-in, organizer isolation,
 permissions and the audit trail; feature 003 adds **Venues**, an optional venue per event and
-**Ticket types** per event, with the venue capacity enforced under concurrency.
+**Ticket types** per event, with the venue capacity enforced under concurrency; feature 004 adds **Orders**
+(idempotent purchase, seat holds, payment through a sandbox provider); feature 005 adds the background
+jobs that expire orders, settle payments and purge idempotency keys; feature 006 adds **Check-in**; feature
+007 closes the documentation and the compliance report.
 
 The backend lives in [`backend/`](backend). The frontend apps (organizer portal, storefront, check-in)
 will live in `web/` from feature 008. Shared files stay at the root: `docker-compose.yml`,
@@ -15,7 +18,10 @@ will live in `web/` from feature 008. Shared files stay at the root: `docker-com
 
 Specifications live in [`specs/`](specs/). The decisions behind the code are in
 [configuration.md](configuration.md), [backend-scaffold-checklist.md](backend-scaffold-checklist.md)
-and [docs/architecture.md](docs/architecture.md).
+and [docs/architecture.md](docs/architecture.md). How each checklist item was met is in the
+[compliance report](docs/compliance-report.md); where secrets live in a deployed environment is in
+[docs/operations/secrets.md](docs/operations/secrets.md); where each future cloud integration plugs in is in
+[docs/integrations.md](docs/integrations.md).
 
 ## Prerequisites
 
@@ -300,7 +306,8 @@ Cors__AllowedOrigins__0=https://portal.acme.example   # only if a browser calls 
 ```
 
 Docker Compose reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` and `POSTGRES_PORT` from
-`.env`. No secret is stored in source, `appsettings*.json` or the Dockerfile.
+`.env`. No secret is stored in source, `appsettings*.json` or the Dockerfile. The three secret settings, where a
+deployed environment gets them and how to rotate them are in [docs/operations/secrets.md](docs/operations/secrets.md).
 
 ## Project structure
 
@@ -308,16 +315,18 @@ Docker Compose reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` and `PO
 backend/
   Acme.Ticketing.slnx, global.json, Directory.Build.props, Directory.Packages.props, .config/, Dockerfile
   src/
-    Acme.Ticketing.Domain/          entities and their rules; no framework or database references
-    Acme.Ticketing.Application/     use cases (EventService, VenueService, TicketTypeService, OrderService, OrderSettlement), jobs, commands, responses, abstractions
-    Acme.Ticketing.Infrastructure/  EF Core + PostgreSQL, migrations, row locks, tenancy, interceptors, time zones, seeding, job hosting and lease store
-    Acme.Ticketing.Api/             controllers, request DTOs + validators, middleware, observability
+    Acme.Ticketing.Domain/          entities and their rules (events, venues, orders, check-ins, audit); no framework or database references
+    Acme.Ticketing.Application/     use cases (EventService, VenueService, TicketTypeService, OrderService, OrderSettlement, CheckInService), jobs, commands, responses, abstractions
+    Acme.Ticketing.Infrastructure/  EF Core + PostgreSQL, migrations, row locks, tenancy, interceptors, time zones, seeding, payment gateways, idempotency store, job hosting and lease store
+    Acme.Ticketing.Api/             controllers, request DTOs + validators, middleware, security, observability
   tests/
     Acme.Ticketing.UnitTests/         domain rules and services (NSubstitute, FakeTimeProvider)
     Acme.Ticketing.IntegrationTests/  the API against PostgreSQL in Docker (Testcontainers, Respawn)
     Acme.Ticketing.ArchitectureTests/ layer dependency rules and the Program.cs composition root
 web/                                frontend apps (from feature 008)
-docs/                               architecture, ADRs, compliance report
+docs/                               architecture, integrations, ADRs, compliance report, operations/ (jobs, organizers, secrets)
+.github/                            CI workflow (ci.yml) and dependabot.yml
+.githooks/                          commit-msg hook
 specs/                              Spec Kit feature specs, plans and tasks
 docker-compose.yml, .env.example    local dependencies shared by backend and frontend
 ```

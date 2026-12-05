@@ -624,7 +624,7 @@ appsettings.Production.json has no passwords or keys
 **Level:** MUST  
 **Triggered by:** Always  
 **Applies?:** Yes  
-**Notes / evidence:** —
+**Notes / evidence:** See [docs/compliance-report.md](docs/compliance-report.md) — SEC-04 row
 
 ---
 
@@ -1001,7 +1001,7 @@ Development: ServiceURL = http://localhost:4566 (LocalStack)
 **Level:** MUST  
 **Triggered by:** B08 ≠ "None"  
 **Applies?:** Yes  
-**Notes / evidence:** —
+**Notes / evidence:** See [docs/compliance-report.md](docs/compliance-report.md) — INT-08 row
 
 ---
 
@@ -1317,7 +1317,7 @@ docs/adr/0001-use-postgresql.md
 **Level:** MUST  
 **Triggered by:** Always  
 **Applies?:** Yes  
-**Notes / evidence:** —
+**Notes / evidence:** See [docs/compliance-report.md](docs/compliance-report.md) — DEL-05 row
 
 ---
 
@@ -1396,6 +1396,6 @@ Alert: 5xx > 2% for 5 min → runbook docs/runbooks/high-error-rate.md
 **Level:** MUST  
 **Triggered by:** Always  
 **Applies?:** Yes  
-**Notes / evidence:** —
+**Notes / evidence:** See [docs/compliance-report.md](docs/compliance-report.md) — OPS-04 row
 
 ---

@@ -4,14 +4,13 @@ Status of every backend checklist item in [backend-scaffold-checklist.md](../bac
 whose `Applies?` is **Yes** (54 items), as required by `OPS-04`. Each feature updates this report as
 items pass their "How to verify" step.
 
-- **Last updated**: 2026-12-05, feature [006-check-in](../specs/006-check-in/spec.md)
-- **Evidence**: local runs on Windows 11, .NET SDK 10.0.404, Docker 28.4, and the GitHub Actions `ci`
-  workflow run 46494457777 on `main` at `3252496`, the feature 002 implementation (`build-test`,
-  `security` and `image` all successful). The convergence follow-up `c03fca6` (T088, T089: one test
-  class and this report) was verified locally. Feature 003 (venues and ticket types) was verified locally;
-  its CI run is recorded when the feature is pushed. Feature 004 (orders, idempotency and the payment sandbox) was
-  verified locally; its CI run is recorded when the feature is pushed. Feature 005 (background workers) was verified locally;
-  its CI run is recorded when the feature is pushed. Feature 006 (check-in) was verified locally; its CI run is recorded when the feature is pushed.
+- **Last updated**: 2026-12-05, feature [007-docs-compliance-closure](../specs/007-docs-compliance-closure/spec.md)
+- **Where**: 53 of the 54 `Yes` items pass; `DEL-05` is Partial until one README step is run (see its row and
+  [Known gaps and follow-ups](#known-gaps-and-follow-ups)).
+- **Evidence**: the runs of feature 007 are in [Evidence runs (feature 007)](#evidence-runs-feature-007). Earlier
+  features' verification tables below are kept as history. CI: the GitHub Actions `ci` workflow run 46494457777
+  on `main` at `3252496` (feature 002; `build-test`, `security` and `image` successful). Features 003 to 007 were
+  verified locally; their CI runs are recorded when each is pushed.
 
 Status values: **Pass** (verified), **Partial** (the part delivered so far is verified; the rest is
 scheduled), **Pending** (scheduled in a later feature).
@@ -20,12 +19,73 @@ scheduled), **Pending** (scheduled in a later feature).
 
 | Status | Count | Items |
 |---|---|---|
-| Pass | 50 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-05–08, DAT-01–06, INT-01, INT-03, OBS-01–06, TST-01–05, DEL-01, DEL-02 |
-| Partial | 2 | DEL-05, OPS-04 |
-| Pending | 2 | SEC-04, INT-08 |
+| Pass | 53 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-04–08, DAT-01–06, INT-01, INT-03, INT-08, OBS-01–06, TST-01–05, DEL-01, DEL-02, OPS-04 |
+| Partial | 1 | DEL-05 |
+| Pending | 0 | none |
 
-Not counted: `API-16` (`No`, the API is code-first), Phase 2 deferrals (`SEC-03`, `INT-02`, `INT-04`–`INT-07`)
-and Phase 3 deferrals (`TST-06`, `OPS-01`–`OPS-03`).
+## Not counted
+
+54 counted + 11 not counted = 65 items in the checklist. The 11 are not counted because their `Applies?` is not `Yes`.
+
+| Item | Reason | Picked up by |
+|---|---|---|
+| `API-16` | `No`: the API is code-first (`API09`) | never |
+| `INT-02` Queue | Deferred (Phase 2) | Phase 2, after feature 007 |
+| `INT-04` Cache | Deferred (Phase 2) | Phase 2 |
+| `INT-05` Object storage | Deferred (Phase 2) | Phase 2 |
+| `INT-06` Notifications | Deferred (Phase 2) | Phase 2 |
+| `INT-07` Real-time | Deferred (Phase 2) | Phase 2 |
+| `SEC-03` Service-to-service auth | Deferred (Phase 2) | Phase 2 |
+| `TST-06` | Deferred (Phase 3): needs a deployed environment | Phase 3 |
+| `OPS-01` | Deferred (Phase 3): needs a deployed environment | Phase 3 |
+| `OPS-02` | Deferred (Phase 3): needs a deployed environment | Phase 3 |
+| `OPS-03` | Deferred (Phase 3): needs a deployed environment | Phase 3 |
+
+Each Phase 2 item has its seam described in [docs/integrations.md](integrations.md).
+
+## Evidence runs (feature 007)
+
+All runs are **local** (Windows 11, .NET SDK 10.0.404, Docker 28.4.0) on 2026-12-05, from the working tree of
+feature 007 (documents only; nothing under `backend/` changed). "CI" means the pipeline runs the same check;
+"local only" means it does not.
+
+| Check | Tool and version | Result | Where | Date |
+|---|---|---|---|---|
+| Restore (locked) | `dotnet restore --locked-mode` | Pass, no lock file changed | local; CI | 2026-12-05 |
+| Format | `dotnet format --verify-no-changes` | Pass, no changes | local; CI | 2026-12-05 |
+| Build | `dotnet build -c Release` | Pass, 0 warnings, 0 errors | local; CI | 2026-12-05 |
+| Unit tests | `dotnet test`, `Category!=Performance` | 668 passed | local; CI | 2026-12-05 |
+| Architecture tests | same | 10 passed | local; CI | 2026-12-05 |
+| Integration tests | same, PostgreSQL in Testcontainers | 1149 passed (8 min 31 s) | local; CI | 2026-12-05 |
+| Coverage, Domain + Application (gate 80 %) | coverlet + ReportGenerator | **95.7 %** lines, 88.0 % branches | local; CI | 2026-12-05 |
+| History scan | gitleaks v8.30.1 (the tag and digest of `ci.yml`), `git` mode, `--redact`, 50 commits | no leaks, exit 0 | local; CI (`security` job) | 2026-12-05 |
+| Image scan | gitleaks v8.30.1, `dir` mode, over the filesystem exported from the image built by `backend/Dockerfile` (user `app`) | no leaks, exit 0; 499 files extracted, 8 symbolic-link entries could not be created on Windows and were not scanned | **local only** (CI's `image` job builds the image and checks the user, it does not scan it) | 2026-12-05 |
+| Settings-file check | read of `appsettings.json` and `appsettings.Development.json`, `git ls-files`, `git check-ignore` | no key named like a secret holds a value; no `appsettings.Staging.json` or `appsettings.Production.json`; `.env` is git-ignored; `.env.example` has only a placeholder compose password and an empty `Payments__ApiKey` | local | 2026-12-05 |
+| Package-reference check | `dotnet list package` for Domain and Application; `Directory.Packages.props`; `ArchitectureTests` | Domain: no package. Application: the Domain project, `Microsoft.Extensions.DependencyInjection.Abstractions`, `Microsoft.Extensions.Options.ConfigurationExtensions`, `Riok.Mapperly`. No cloud, queue, cache or storage library in `Directory.Packages.props`. 10 architecture tests pass | local; CI (architecture tests) | 2026-12-05 |
+| ID diff (`OPS-04`) | script comparing the checklist with this report | the 54 `Applies?: Yes` IDs equal the IDs in the item tables; 54 + 11 = 65 | local only | 2026-12-05 |
+| Link check | script over `README.md` and `docs/**/*.md`: each relative link resolves, each `#anchor` matches a heading | all links resolve | local only | 2026-12-05 |
+| Path and test names | script: every backticked path and test class in the item tables exists | all exist (shorthand paths are relative to `backend/src/Acme.Ticketing.<Layer>`, as stated in "Item status"; wildcard and "Create/Get/…" shorthand entries checked by hand) | local only | 2026-12-05 |
+| README from a copy of the tree | copy of the working tree (tracked and untracked, no ignored files) in an empty directory outside the repository: `dotnet restore --locked-mode`, build, tests as in README "Build, test and checks" | Pass for the build and test steps: restore, format, build (0 warnings), 668 unit, 10 architecture and 1149 integration tests passed, coverage report generated. The *Getting started* steps (Compose, user secret, run) were not repeated: see Known gaps and the `DEL-05` row | local | 2026-12-05 |
+| Quickstart walkthrough (T034) | `specs/007-docs-compliance-closure/quickstart.md` sections 1 to 5 | §1 only the allowed files changed; §3 scans clean, settings files hold no secret, the secrets table equals the README's three secret settings; §4 Domain has no package, Application the three known ones, 10 architecture tests pass; §5 54 IDs equal, 54 + 11 = 65, the standard checks match the rows above. §2 step 1 was run only for the build and test steps (see the `DEL-05` row) | local | 2026-12-05 |
+
+**Limits:** same machine and user profile, so a tool cached outside the repository could hide a gap; this is a
+"copy of the tree, clean build", not a clean machine. The image scan is not enforced by the pipeline. The
+live read of a secret from a real store waits for a deployed environment (Phase 3).
+
+## Known gaps and follow-ups
+
+Non-documentation changes found while closing the four items; none is done in feature 007, which edits
+no code, pipeline or settings (FR-002).
+
+1. **README "Getting started" from a clean copy.** Starting PostgreSQL with Docker Compose, setting the
+   connection string as a user secret and running the service were not repeated from the copy, because
+   the run would write a local password and a user secret; `DEL-05` stays Partial until a person runs
+   those steps (or says to) and the result is recorded here.
+2. Add an image secret scan to the `image` job of `.github/workflows/ci.yml`.
+3. Add an architecture test that Application and Domain reference no cloud, queue, cache or storage library,
+   following `Polly_and_http_resilience_are_referenced_only_from_infrastructure`; do it with the first Phase 2 adapter.
+4. Detect placeholder secret values at startup (for example `change-me`), if wanted.
+5. Add a link check and a settings-table check to CI, if wanted.
 
 ## Verification results (feature 006)
 
@@ -331,7 +391,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | API-01 Sample CRUD endpoint | Pass | `Api/Controllers/V1/EventsController.cs`, `Application/Events/*`, `Domain/Events/Event.cs` | `CreateEventTests`, `GetEventTests`, `ListEventsTests`, `UpdateEventTests`, `DeleteEventTests`; 003: `VenuesController.cs` and `TicketTypesController.cs` with `Application/Venues/*`, `Application/TicketTypes/*`, `Domain/Venues/Venue.cs`, `Domain/TicketTypes/TicketType.cs` follow the same pattern: `Create/Get/List/Update/DeleteVenueTests`, `Create/Get/List/Update/DeleteTicketTypeTests` |
 | API-02 API versioning | Pass | `AddApiVersioning` in `Api/DependencyInjection.cs`, route `api/v{version:apiVersion}/events` | `SecurityHeadersTests.Versioned_endpoints_report_supported_versions` |
 | API-03 Docs page with versioning | Pass | `Api/OpenApi/SwaggerSetup.cs`, `ProblemDetailsOperationFilter.cs`, `AuthorizationOperationFilter.cs` (002: `Bearer` applied, 401/403 and the permission per operation), `Options/ApiDocsOptions.cs` | `ApiDocsTests`, `EventsOpenApiTests` (400, 404, 405, 409, 413, 415, 500, 504), `SecurityOpenApiTests` (Bearer on every `/api/v1` operation, 401/403/429 ProblemDetails, `Requires permission: …`), `AuditRecordsOpenApiTests` |
-| API-04 Request validation | Pass | `Api/Infrastructure/ValidationActionFilter.cs`, `Contracts/Events/*Validator`, domain rules in `Event.cs` | `CreateEventTests`, `UpdateEventTests`, `ListEventsTests`, `EventCreateTests`, `EventUpdateTests`; 003: `Contracts/Venues/*Validator`, `Contracts/TicketTypes/*Validator` (country, IANA time zone via `ITimeZoneCatalog`, currency and price decimals via `CurrencyCodes`), rules repeated in `Venue.cs`, `TicketType.cs` and the `Event` aggregate: `CreateVenueTests`, `CreateTicketTypeTests`, `VenueTests`, `TicketTypeTests`, `EventTicketTypeTests`, `CurrencyCodesTests`, `CountryCodesTests` |
+| API-04 Request validation | Pass | `Api/Infrastructure/ValidationActionFilter.cs`, `Contracts/Events/*Request.cs` (each request has its FluentValidation validator beside it), domain rules in `Event.cs` | `CreateEventTests`, `UpdateEventTests`, `ListEventsTests`, `EventCreateTests`, `EventUpdateTests`; 003: `Contracts/Venues/*Request.cs`, `Contracts/TicketTypes/*Request.cs` (country, IANA time zone via `ITimeZoneCatalog`, currency and price decimals via `CurrencyCodes`), rules repeated in `Venue.cs`, `TicketType.cs` and the `Event` aggregate: `CreateVenueTests`, `CreateTicketTypeTests`, `VenueTests`, `TicketTypeTests`, `EventTicketTypeTests`, `CurrencyCodesTests`, `CountryCodesTests` |
 | API-05 Same success format | Pass | `Api/Infrastructure/Envelope.cs`, `EnvelopeResultFilter.cs` | Envelope assertions in every Events test; 003: `PagedResult.Extra` written as `meta` extension data (`meta.ticketsOffered` on the ticket type list): `ListTicketTypesTests`, `TicketTypesOpenApiTests` |
 | API-06 Same error format | Pass | `ProblemDetailsSetup.cs`, `GlobalExceptionHandler.cs`, `ModelBindingProblemFactory.cs`, status code pages (401/403), `Security/RateLimitingSetup.cs` (429) | `ErrorFormatTests` (400, 404, 405, 409, 413, 415, 500, 504); `AuthenticationTests` (401), `TenantIsolationTests` and `RolePermissionTests` (403), `RateLimitingTests` (429): each ProblemDetails with `traceId`, `correlationId` and `no-store`. 004 adds 402 `payment-declined`, 422 `idempotency-key-reused`, 502 `refund-declined`, 503 `payment-unavailable` and 400 `not-enough-tickets` with `shortages`: `IdempotencyTests`, `PayOrderTests`, `AdminOrdersTests`, `PlaceOrderTests` |
 | API-07 Central error handler | Pass | `GlobalExceptionHandler.cs`, `ErrorResponseLoggingMiddleware.cs` | `ErrorFormatTests` (logged exactly once; Production 500 hides details), `DatabaseOutageTests` |
@@ -350,7 +410,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | SEC-01 Authentication | Pass | `Api/Security/AuthenticationSetup.cs`, `JwtBearerSettings.cs`, `IdentityOptions.cs`, `RequestIdentityMiddleware.cs`, `Application/Identity/CurrentUser.cs`; `appsettings*.json` (no keys); `dotnet user-jwts` locally (README "Local credentials") | `AuthenticationTests` (no, expired, wrongly signed, wrong issuer/audience, no or over-long `sub`, malformed → 401 with `invalid_token` and no details; unreachable identity provider still ready; actor = `sub`; a token valid at request start is honoured), `LoggingTests` (401, 403 and 429 each logged once, no token or claims), `StartupValidationTests` (authority, keys, metadata, audience, claims, skew), `CurrentUserTests`, quickstart §1–§2 and §8 |
 | SEC-02 Authorization | Pass | `Application/Identity/Permissions.cs`, `Roles.cs`, `RolePermissions.cs`; `Api/Security/AuthorizationSetup.cs` (fallback + one policy per permission), `PermissionRequirement.cs`, `ActiveOrganizerRequirement.cs`; `[Authorize(Policy = …)]` on every action | `RolePermissionsTests`, `RolePermissionTests` (the full role × operation table, `guest`, 403 before 404 and before 400), `AuthorizationMatrixTests`, quickstart §4; 003: `venues:read`, `venues:write`, `ticket-types:read`, `ticket-types:write` in `Permissions.All` and the FR-220 columns of `RolePermissions`: `RolePermissionsTests`, `RolePermissionTests` (75 cases), `AuthorizationMatrixTests` (49 cases) |
-| SEC-04 Secrets in deployed environments | Pending | Settings come from the environment; no secret in the image | When a deployed environment exists (by 007) |
+| SEC-04 Secrets in deployed environments | Pass | `docs/operations/secrets.md` (the three secret settings, supply route, rotation, startup checks), `README.md` (Configuration), `Infrastructure/Options/DatabaseOptions.cs`, `Infrastructure/Payments/PaymentsOptions.cs`, `Api/Security/JwtBearerSettings.cs` | Closed by documentation and recorded scans, not by an automated test: history scan, image scan, settings-file check (see Evidence runs); `StartupValidationTests` for each startup refusal. Interpretation: values reach the service as environment variables filled by the platform secret store; there is no in-process secrets-manager provider. Limit: the live read from a real store is verified when the first deployed environment exists (Phase 3), the image scan is local only, and a placeholder value is not detected |
 | SEC-05 Masking in logs | Pass | `Observability/SensitiveDataMasking.cs`, `Options/LoggingMaskOptions.cs`; no body logging | `LoggingTests` |
 | SEC-06 Tenant isolation | Pass | `TenantId`, named filter `Tenant` in `TicketingDbContext.cs`, `TenantStampingInterceptor.cs`; tenant only from the validated `tenant_id` claim (`RequestIdentityMiddleware.cs` → `Application/Identity/TenantContext.cs`, fails closed when unset); organizer list and suspension (`Domain/Organizers/Organizer.cs`, `OrganizerDirectory.cs`, `ActiveOrganizerRequirement.cs`, FKs in the `AddOrganizersAndAuditTrail` migration); seeder sets its tenant per scope; rate-limit partitions per user | `TenantIsolationTests` (lists and totals, 404 on another organizer's event, IDs in header/query/body ignored, unusable/unknown/suspended organizer → 403, suspension without restart), `GetEventTests`, `ListEventsTests`, `UpdateEventTests`, `DeleteEventTests`, `TenantContextTests`, `MigrationTests` (001 data kept per organizer), `ListAuditRecordsTests` (audit list scoped), quickstart §3. Cache keys, file paths and jobs follow when those exist; 003: `Venue` and `TicketType` are `ITenantOwned`; ticket types only through a tenant-filtered event; the row-lock SQL names `tenant_id` (and `is_deleted`) itself, the one reviewed filter bypass (plan.md Complexity Tracking, ADR 0015): `TenantIsolationTests` (17, including locks on another organizer's rows returning not found and taking no lock), `EventVenueTests` (another organizer's venue → "Venue not found."), quickstart §5 |
 | SEC-07 Audit trail | Pass | `Domain/Audit/AuditRecord.cs`, `AuditChange.cs`, `Domain/Common/IAuditable.cs`; `Persistence/Interceptors/AuditTrailInterceptor.cs` (registered first, same `SaveChanges`); append-only triggers in the `AddOrganizersAndAuditTrail` migration; read-only `GET /api/v1/audit-records` (`AuditRecordsController.cs`, `AuditRecordReader.cs`) | `AuditTrailTests` (one record per create/update/delete with actor, name, action, item, time, outcome, correlation ID and field changes; none on 401/403/400/404/409; one per won race; none when the record can't be stored), `AuditAppendOnlyTests` (`UPDATE`/`DELETE`/`TRUNCATE` → `P0001`, FK, tracked change refused), `ListAuditRecordsTests`, `AuditRecordTests`, quickstart §5; 003: `venue.*` and `ticket-type.*` records from the same interceptor, price changes as `"25.00"` → `"30.00"`, `venueId` changes in `event.updated`, none for refused changes, only `event.deleted` on soft delete: `AuditTrailTests` (15), `ListAuditRecordsTests` (25), quickstart §6 |
@@ -373,7 +433,7 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | INT-01 Background worker | Pass | `Application/Jobs/` (`ItemJob`, `ExpireOrdersJob`, `SettlePaymentsJob`, `PurgeIdempotencyJob`, `JobsOptions`, `JobTelemetry`), `Application/Orders/OrderSettlement.cs` (the one settlement path), `Infrastructure/Jobs/` (`JobHostedService`, `EfJobLeaseStore`, `EfJobItemFailureStore`, `EfJobWorkSource`, `EfIdempotencyPurger`, `JobLog`), migration `AddBackgroundJobs`; ADRs 0020, 0021; `docs/operations/jobs.md` | `OrderExpiryJobTests` (11), `PaymentSettlementJobTests` (7), `SettlementParityTests`, `JobTenantScopeTests`, `IdempotencyPurgeJobTests`, `TwoCopiesTests`, `PoisonItemTests`, `RunRetryTests`, `ShutdownTests` (5 stops mid-run), `JobLogScanTests`, `JobSettingsTests`, `JobReadinessTests`, `JobTelemetryTests`, `JobLeaseStoreTests` (50-round race), unit tests for each job, `OrderSettlement` and the backoff; a job runs with the lease, retries, backs off a poison item, and aborts and hands over on stop |
 | INT-03 External system integration | Pass | `Application/Abstractions/IPaymentGateway.cs`, `Infrastructure/Payments/HttpPaymentGateway.cs` (typed client with `AddResilienceHandler`: total timeout, GET-only retry, circuit breaker), `SimulatedPaymentGateway.cs`, `PaymentsOptions.cs`, `PaymentProviderHealthCheck.cs`; ADR 0019 | `HttpPaymentGatewayTests` against `FakePaymentProviderServer` (mappings, headers, minor units, no POST retry, GET retry, timeout, circuit opens and fails fast, readiness `Degraded` with 200), `OrdersCrossCuttingTests` (simulated provider), `StartupValidationTests` (`Simulated` refused outside Development and Testing, HTTPS, key) |
-| INT-08 Cloud integrations behind interfaces | Pending | Seams described in `docs/architecture.md` | When a cloud adapter is first needed (by 007) |
+| INT-08 Cloud integrations behind interfaces | Pass | `docs/integrations.md` (the rule, the payment gateway as worked example, the five deferred seams), `docs/architecture.md` (whole-system diagram, Phase 2 seams), `Application/Abstractions/IPaymentGateway.cs` with `Infrastructure/Payments/*` | Closed by the absence of provider libraries in Domain and Application and the documented seams: `dotnet list package` and the `Directory.Packages.props` check (see Evidence runs); `LayerDependencyTests.Domain_assembly_references_no_package_or_other_layer` and `Application_depends_only_on_domain`. Limit: no test yet fails on a cloud library reference in Application (see Known gaps) |
 
 ### Observability
 
@@ -432,5 +492,5 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | DEL-01 Local development environment | Pass | `docker-compose.yml` (PostgreSQL only by default), `.env.example`, `README.md` | `docker compose` config; quickstart walkthrough run by hand, see "Quickstart walkthrough (T087)" above (§1 ready in 36 s) |
 | DEL-02 Docker image after a successful build | Pass | `Dockerfile` (chiseled, digest-pinned, non-root), `image` job `needs: [build-test, security]` | CI `image` job (runs only after `build-test` and `security`); local `docker inspect`; container smoke run |
-| DEL-05 README and architecture docs | Partial | `README.md` (local credentials, roles, new settings), `docs/architecture.md` (security pipeline, identity, audit write path, capacity write path and lock order, Phase 2 seams), `docs/adr/0001`–`0016`, `docs/operations/organizers.md` | Remaining: completed in feature 007 |
-| OPS-04 Compliance report | Partial | This file | Kept current by every feature |
+| DEL-05 README and architecture docs | Partial | `README.md` (settings table reconciled with every options class, structure, links to the new documents), `docs/architecture.md` (whole-system diagram, key decisions linking ADR 0001–0023, seams), `docs/adr/README.md` (research ranges `R1`–`R96`, 23 rows), `docs/operations/*.md` | Settings, structure and links reconciled with the code (settings inventory, link check; see Evidence runs). A copy of the tree restores, builds and passes the documented test commands. Remaining: the *Getting started* steps (Compose, user secret, run) were not repeated from the copy; see Known gaps. Limit: same machine and profile |
+| OPS-04 Compliance report | Pass | This file (summary, not-counted table, evidence runs, item tables, known gaps) | The ID set of this report equals the checklist's `Yes` set, checked by a diff (see Evidence runs); 54 + 11 not counted = 65. Self-referential: the row names the diff, not itself, as its check |
