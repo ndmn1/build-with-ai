@@ -87,6 +87,12 @@ public sealed class CrossCapabilityIsolationTests(CrossCapabilityFactory factory
                 },
                 "every notification message of the five organizers to settle");
             await _mailpit.WaitForAsync(expectedMails, timeout: TimeSpan.FromSeconds(60), cancellationToken: TestContext.Current.CancellationToken);
+            // The live-updates consumer works through its queue on its own; a slow host can still be behind when the outbox is drained.
+            foreach (var (org, role, client) in subscribers.Where(s => s.Role != TestTokens.DoorStaff))
+            {
+                await client.WaitForAsync("event-changes", where: m => m.Payload.GetProperty("eventId").GetGuid() == org.EventId);
+            }
+
             foreach (var org in organizers)
             {
                 await LiveTestSupport.BarrierAsync(Factory, org.Tenant, [.. subscribers.Where(s => s.Org == org).Select(s => s.Client)]);
