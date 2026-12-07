@@ -168,7 +168,7 @@ public sealed class HttpPaymentGatewayTests : IAsyncLifetime
         _server.Default = _ => (500, null);
         using var client = factory.CreateClient();
 
-        (await Ready(client)).Status.ShouldBe("Healthy");
+        (await Ready(client)).Status.ShouldBe(MessagingTestMode.ExpectedReadiness);
         for (var i = 0; i < 6; i++)
         {
             await Should.ThrowAsync<PaymentProviderUnavailableException>(() => gateway.ChargeAsync(Charge($"k{i}"), default));

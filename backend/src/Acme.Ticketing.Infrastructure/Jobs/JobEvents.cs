@@ -19,4 +19,7 @@ public sealed class JobEvents(ILogger<JobEvents> logger) : IJobEvents
 
     public void IdempotencyPurged(int deleted, int staleFailures) =>
         JobLog.IdempotencyPurged(logger, deleted, staleFailures);
+
+    public void MessagingPurged(MessagingPurgeCounts counts) =>
+        JobLog.MessagingPurged(logger, counts.Outbox, counts.Consumed, counts.Dead, counts.NotificationMessages, counts.DailyCounts, counts.SoldOutMarks);
 }

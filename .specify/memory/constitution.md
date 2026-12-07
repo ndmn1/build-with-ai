@@ -1,3 +1,23 @@
+<!--
+Sync Impact Report (temporary; remove before commit)
+Version change: 1.1.1 -> 1.2.0 (MINOR)
+Trigger: INT-02, INT-04, INT-06, INT-07 promoted Deferred (Phase 2) -> Yes on 2026-12-05
+  (backend-scaffold-checklist.md, CLAUDE.md, docs/compliance-report.md). Phase 1 count 54 -> 58.
+Modified principles:
+  - II. Tenant Isolation: adapters named explicitly (messaging, cache, notifications, real-time)
+  - VI. Observable & Resilient Operations: four bullets added (messaging, cache, notifications,
+    real-time); Covers line extended with INT-02, INT-04, INT-06, INT-07
+Modified sections:
+  - Technology Stack: Background & integrations row; deferred list now B05 and I03 only
+  - Scope, Phasing & Delivery Workflow: 58 Phase 1 items; Phase 2 reduced to INT-05 and SEC-03;
+    delivery features 011 (INT-04) and 012 (INT-02, INT-06, INT-07); roadmap updated
+  - Governance: versioning note that promoting an item into Phase 1 is MINOR
+Added sections: none
+Removed sections: none
+Follow-up TODOs: none. Scope of features 011 and 012 beyond the four items is set by
+  /speckit-specify (CLAUDE.md planned-features table does not list them yet).
+-->
+
 # Acme.Ticketing Constitution
 
 Acme.Ticketing is a multi-tenant event ticketing SaaS at MVP stage (`P01`–`P04`). Organizers
@@ -54,8 +74,9 @@ behind an interface without touching existing layers.
 - Every tenant-owned entity MUST carry `TenantId`, and an EF Core global query filter MUST scope
   every query to the current tenant. Bypassing the filter requires an explicit, reviewed and
   tested justification.
-- Every cache key, file path, background job and outbound message MUST be tenant-scoped,
-  including Phase 2 adapters when they are added (`SEC-06`).
+- Every cache key, file path, background job, queued message, notification and real-time event
+  MUST be tenant-scoped, including the adapters of features 011 and 012 and the Phase 2 adapters
+  when they are added (`SEC-06`).
 - Access to another tenant's or user's resource MUST return 404, not 403, so the resource's
   existence is not disclosed.
 - For every protected endpoint, tests MUST cover: no token → 401, missing permission → 403,
@@ -172,8 +193,23 @@ Covers: `API-01`, `API-02`, `API-03`, `API-04`, `API-05`, `API-06`, `API-07`, `A
 - External systems (`B03`) MUST be called through a typed HTTP client behind an application
   interface: config-driven base URL and credentials, timeout, retry only for safe calls, circuit
   breaker, provider errors mapped to application errors, and a fake for tests (`INT-03`).
+- Messaging (`B02` RabbitMQ) MUST use a publisher and consumer behind an application interface,
+  so AWS SQS / SNS can replace it. Every message MUST carry messageId, correlationId, type,
+  version and occurredAt. Consumers MUST be idempotent (the same message delivered twice is
+  processed once), failed messages MUST go to a dead-letter queue, and the broker MUST run
+  locally in Docker Compose (`INT-02`).
+- Caching (`B04` in-memory + Redis) MUST sit behind an application interface. Every entry MUST
+  have an explicit TTL, keys MUST follow `{module}:{entity}:{id}` with the tenant included
+  (principle II), and a write MUST invalidate the cached value (`INT-04`).
+- Notifications (`B06` Email + SMS) SHOULD use one `INotificationSender` per channel, sent from a
+  background job, with templates outside code and failures retried without blocking or failing
+  the request. Providers are fakes locally (`INT-06`).
+- Real-time (`B07` SignalR) endpoints MUST require authentication, events MUST be filtered by
+  user and tenant so a client receives only its own events, and a backplane MUST be configured
+  when more than one instance runs (`INT-07`).
 
-Covers: `OBS-01`, `OBS-02`, `OBS-03`, `OBS-04`, `OBS-05`, `OBS-06`, `INT-01`, `INT-03`.
+Covers: `OBS-01`, `OBS-02`, `OBS-03`, `OBS-04`, `OBS-05`, `OBS-06`, `INT-01`, `INT-02`, `INT-03`,
+`INT-04`, `INT-06`, `INT-07`.
 
 ### VII. Verified Quality & Delivery
 
@@ -259,7 +295,7 @@ alternatives without amending configuration.md first.
 | API features | Pagination (offset + cursor), filtering & sorting, idempotency keys, rate limiting, CORS (`API07.*`, `API08`) |
 | Data | Provider-neutral (PostgreSQL default), EF Core, ORM migrations, UUID v7, per-entity delete, CreatedAt/By + UpdatedAt/By, optimistic concurrency (`D01`–`D07`) |
 | Identity | Pluggable JWT / OIDC, permission / policy-based, shared DB + `TenantId` (`I01`, `I02`, `I04`) |
-| Background & integrations | In-process hosted worker, sample typed HTTP client, AWS-compatible cloud behind interfaces (`B01`, `B03`, `B08`) |
+| Background & integrations | In-process hosted worker, typed HTTP client, RabbitMQ messaging, in-memory + Redis cache, Email + SMS notifications, SignalR real-time, AWS-compatible cloud behind interfaces (`B01`–`B04`, `B06`–`B08`); messaging, cache, notifications and real-time are delivered in features 011 and 012 |
 | Observability | Serilog, OpenTelemetry (OTLP), `X-Correlation-ID`, liveness + readiness (`O01`–`O04`) |
 | Testing & quality | xUnit, NSubstitute, Testcontainers, unit + integration + architecture tests, coverage ≥ 80 % on Domain + Application, `dotnet format`, Roslyn analyzers (`T01`–`T07`) |
 | Delivery | Docker Compose, user secrets + git-ignored `.env`, multi-stage Dockerfile (`DEV01`–`DEV03`) |
@@ -270,19 +306,22 @@ alternatives without amending configuration.md first.
 | Frontend quality & delivery | Vitest + Testing Library + Playwright, ESLint + Prettier, WCAG 2.2 AA with axe, container image from standalone output (`FE09`–`FE12`) |
 | Frontend requirements | `WEB-01`–`WEB-38` in frontend-scaffold-checklist.md, delivered in 008–010 |
 
-Decided but deferred (Phase 2): RabbitMQ (`B02`), in-memory + Redis cache (`B04`), S3-compatible
-storage / MinIO (`B05`), Email + SMS (`B06`), SignalR (`B07`), OAuth2 client credentials (`I03`).
+Decided but deferred (Phase 2): S3-compatible storage / MinIO (`B05`), OAuth2 client credentials
+(`I03`).
 
 ## Scope, Phasing & Delivery Workflow
 
-**Phase 1 (build and verify now):** the 54 checklist items with `Applies?: Yes`, mapped to
-principles I–VII above.
+**Phase 1 (build and verify now):** the 58 checklist items with `Applies?: Yes`, mapped to
+principles I–VII above. They are the 54 original items plus four promoted from Phase 2 on
+2026-12-05: `INT-04` cache, delivered by feature 011, and `INT-02` queue / messaging, `INT-06`
+notifications and `INT-07` real-time, delivered by feature 012. Until its feature starts, a
+promoted item MUST NOT be implemented, and existing code MUST keep the seam described in
+`docs/integrations.md`.
 
-**Phase 2 (deferred, design for it now):** `INT-02` queue / messaging, `INT-04` cache, `INT-05`
-object storage, `INT-06` notifications, `INT-07` real-time, `SEC-03` service-to-service auth.
-These MUST NOT be implemented in Phase 1. Phase 1 code MUST leave a seam for each, so it can be
-added later as an Infrastructure implementation of an application interface without changing
-existing Domain, Application or Api code. Phase 2 work starts after feature 007.
+**Phase 2 (deferred, design for it now):** `INT-05` object storage and `SEC-03`
+service-to-service auth. These MUST NOT be implemented yet. Code MUST leave a seam for each, so it
+can be added later as an Infrastructure implementation of an application interface without
+changing existing Domain, Application or Api code. Phase 2 work starts after feature 007.
 
 **Phase 3 (deferred, needs a deployed environment):** `TST-06` end-to-end smoke tests, `OPS-01`
 deployment & migration strategy, `OPS-02` backup & restore, `OPS-03` alerts & runbooks. The
@@ -292,7 +331,8 @@ deployment & migration strategy, `OPS-02` backup & restore, `OPS-03` alerts & ru
 
 **Feature roadmap:** 001 Foundation + Events CRUD; 002 Multi-tenancy, auth, audit trail;
 003 Venues + ticket types; 004 Orders (idempotent purchase, seat concurrency, payment sandbox);
-005 Background workers; 006 Check-in; 007 Docs and compliance report.
+005 Background workers; 006 Check-in; 007 Docs and compliance report; 011 Cache (`INT-04`);
+012 Messaging, notifications and real-time (`INT-02`, `INT-06`, `INT-07`).
 
 **Frontend (after 007):** 008 Frontend foundation + organizer portal; 009 Attendee storefront;
 010 Door check-in app. The order between these and Phase 2 is decided when 007 is done. Their
@@ -320,10 +360,10 @@ in CLAUDE.md (enforced by `.githooks/commit-msg`).
   item referencing it MUST be re-checked, its `Applies?` updated, and this constitution amended.
 - IDs (`P01`, `API07.IDEM`, `SEC-06`, …) MUST stay stable across all documents.
 - Versioning follows semantic versioning: MAJOR for removing or redefining a principle or moving
-  an item out of Phase 1; MINOR for a new principle, section, or materially expanded guidance;
-  PATCH for clarifications and wording.
+  an item out of Phase 1; MINOR for a new principle, section, materially expanded guidance, or
+  promoting an item into Phase 1; PATCH for clarifications and wording.
 - Compliance review: every `plan.md` Constitution Check, `/speckit-analyze` run and code review
   MUST verify compliance with principles I–VIII. Any justified deviation MUST be recorded in the
   plan's Complexity Tracking table. `docs/compliance-report.md` is the running record (`OPS-04`).
 
-**Version**: 1.1.1 | **Ratified**: 2026-11-29 | **Last Amended**: 2026-11-29
+**Version**: 1.2.0 | **Ratified**: 2026-11-29 | **Last Amended**: 2026-12-05

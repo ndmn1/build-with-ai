@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Threading.RateLimiting;
 using Acme.Ticketing.Application.Identity;
+using Acme.Ticketing.Application.Notifications;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Options;
 
@@ -22,6 +23,9 @@ public static class RateLimitingSetup
     /// <summary>The named policy on the check-in action (feature 006 FR-518, research R90).</summary>
     public const string CheckInPolicy = "check-in";
 
+    /// <summary>The named policy on queueing a test notification message (feature 012 FR-1220, <c>Notifications:TestMessagesPerMinute</c> per user per minute).</summary>
+    public const string NotificationTestPolicy = "notification-test";
+
     public static IServiceCollection AddApiRateLimiting(this IServiceCollection services)
     {
         services.AddOptions<RateLimitingOptions>().BindConfiguration(RateLimitingOptions.SectionName).ValidateOnStart();
@@ -29,7 +33,7 @@ public static class RateLimitingSetup
 
         services.AddRateLimiter(_ => { });
         services.AddOptions<RateLimiterOptions>()
-            .Configure<IOptions<RateLimitingOptions>>((limiter, settings) =>
+            .Configure<IOptions<RateLimitingOptions>, IOptions<NotificationOptions>>((limiter, settings, notifications) =>
             {
                 var authenticated = WindowOptions(settings.Value.Authenticated);
                 var anonymous = WindowOptions(settings.Value.Anonymous);
@@ -54,6 +58,19 @@ public static class RateLimitingSetup
                 limiter.AddPolicy(CheckInPolicy, context =>
                     context.RequestServices.GetRequiredService<CurrentUser>() is { IsSet: true } user
                         ? RateLimitPartition.GetFixedWindowLimiter($"user:{user.UserId}", _ => checkIn)
+                        : RateLimitPartition.GetNoLimiter("anonymous"));
+
+                // Test notification messages: per signed-in user, the permit count from the Notifications settings, a one-minute window.
+                var notificationTest = new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = Math.Max(1, notifications.Value.TestMessagesPerMinute),
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueLimit = 0,
+                    AutoReplenishment = true,
+                };
+                limiter.AddPolicy(NotificationTestPolicy, context =>
+                    context.RequestServices.GetRequiredService<CurrentUser>() is { IsSet: true } user
+                        ? RateLimitPartition.GetFixedWindowLimiter($"user:{user.UserId}", _ => notificationTest)
                         : RateLimitPartition.GetNoLimiter("anonymous"));
             });
 

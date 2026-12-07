@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using Acme.Ticketing.Domain.Audit;
 using Acme.Ticketing.Domain.Common;
+using Acme.Ticketing.Domain.DomainEvents;
 using Acme.Ticketing.Domain.Events;
 using Acme.Ticketing.Domain.Reference;
 using Acme.Ticketing.Domain.TicketTypes;
@@ -17,7 +18,7 @@ namespace Acme.Ticketing.Domain.Orders;
 /// raised as <see cref="PendingAuditEntry"/> items (research R64). Tenant, audit, version and deletion fields are written
 /// by persistence only.
 /// </summary>
-public sealed partial class Order : Entity, ITenantOwned, ISoftDeletable, IRecordsAuditEvents
+public sealed partial class Order : Entity, ITenantOwned, ISoftDeletable, IRecordsAuditEvents, IRaisesDomainEvents
 {
     public const string ItemType = "order";
 
@@ -63,6 +64,7 @@ public sealed partial class Order : Entity, ITenantOwned, ISoftDeletable, IRecor
     private readonly List<Payment> _payments = [];
     private readonly List<Ticket> _tickets = [];
     private readonly List<PendingAuditEntry> _pendingAuditEntries = [];
+    private readonly List<DomainEvent> _pendingDomainEvents = [];
 
     private Order()
     {
@@ -132,6 +134,10 @@ public sealed partial class Order : Entity, ITenantOwned, ISoftDeletable, IRecor
     public Payment? LatestCharge => _payments.Where(p => p.Kind == PaymentKind.Charge).OrderBy(p => p.AttemptedAt).ThenBy(p => p.Id).LastOrDefault();
 
     void IRecordsAuditEvents.ClearPendingAuditEntries() => _pendingAuditEntries.Clear();
+
+    IReadOnlyList<DomainEvent> IRaisesDomainEvents.PendingDomainEvents => _pendingDomainEvents.AsReadOnly();
+
+    void IRaisesDomainEvents.ClearPendingDomainEvents() => _pendingDomainEvents.Clear();
 
     /// <summary>
     /// True when <paramref name="email"/> (trimmed) is at most 254 characters and looks like <c>local@domain.tld</c>.
@@ -233,12 +239,15 @@ public sealed partial class Order : Entity, ITenantOwned, ISoftDeletable, IRecor
             order.IssueTickets(nextCode);
             order.Raise("placed", order.PlacedChanges(), bySystem: false);
             order.Raise("paid", order.PaidChanges(oldStatus: null, providerReference: null), bySystem: false);
+            order._pendingDomainEvents.Add(new TicketPurchased(at, order.Id, order.EventId, order.TicketTypeQuantities()));
+            order._pendingDomainEvents.Add(new OrderPaid(at, order.Id, order.EventId, order.TicketTypeQuantities()));
         }
         else
         {
             order.Status = OrderStatus.AwaitingPayment;
             order.HoldExpiresAt = at.AddMinutes(holdMinutes);
             order.Raise("placed", order.PlacedChanges(), bySystem: false);
+            order._pendingDomainEvents.Add(new TicketPurchased(at, order.Id, order.EventId, order.TicketTypeQuantities()));
         }
 
         return order;
@@ -315,6 +324,7 @@ public sealed partial class Order : Entity, ITenantOwned, ISoftDeletable, IRecor
         PaymentGraceEndsAt = null;
         IssueTickets(nextCode);
         Raise("paid", PaidChanges(OrderStatus.AwaitingPayment, attempt.ProviderReference), bySystem: false);
+        _pendingDomainEvents.Add(new OrderPaid(PaidAt.Value, Id, EventId, TicketTypeQuantities()));
     }
 
     /// <summary>The provider declined the charge: counted towards the decline limit; the hold is unchanged.</summary>
@@ -460,6 +470,7 @@ public sealed partial class Order : Entity, ITenantOwned, ISoftDeletable, IRecor
         CancelledAt = UtcMicroseconds(now);
         PaymentGraceEndsAt = null;
         Raise("cancelled", StatusAmountChanges(OrderStatus.AwaitingPayment, OrderStatus.Cancelled), bySystem: false);
+        _pendingDomainEvents.Add(new OrderCancelled(CancelledAt.Value, Id, EventId, TicketTypeQuantities()));
     }
 
     /// <summary>
@@ -477,6 +488,7 @@ public sealed partial class Order : Entity, ITenantOwned, ISoftDeletable, IRecor
         Status = OrderStatus.Expired;
         ExpiredAt = PaymentGraceEndsAt is { } grace && grace > holdEnd ? grace : holdEnd;
         Raise("expired", StatusAmountChanges(OrderStatus.AwaitingPayment, OrderStatus.Expired), bySystem: true);
+        _pendingDomainEvents.Add(new OrderExpired(UtcMicroseconds(now), Id, EventId, TicketTypeQuantities()));
     }
 
     /// <summary>Stores the expiry when the order has effectively expired; returns whether it did.</summary>
@@ -577,6 +589,7 @@ public sealed partial class Order : Entity, ITenantOwned, ISoftDeletable, IRecor
                 new AuditChange(Fields.ProviderReference, null, attempt.ProviderReference),
             ],
             bySystem: false);
+        _pendingDomainEvents.Add(new OrderRefunded(RefundedAt.Value, Id, EventId, TicketTypeQuantities()));
     }
 
     /// <summary>The provider declined the refund: the order stays paid with valid tickets (<c>FailRefund</c>).</summary>
@@ -741,6 +754,10 @@ public sealed partial class Order : Entity, ITenantOwned, ISoftDeletable, IRecor
         new(Fields.Status, OrderEnumText.ToApi(from), OrderEnumText.ToApi(to));
 
     private static string Text(decimal amount) => amount.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The ticket types and quantities of the lines; a line whose ticket type was deleted since has none to name.</summary>
+    private List<TicketTypeQuantity> TicketTypeQuantities() =>
+        [.. _lines.Where(l => l.TicketTypeId is not null).Select(l => new TicketTypeQuantity(l.TicketTypeId!.Value, l.Quantity))];
 
     private void Raise(string verb, IReadOnlyList<AuditChange> changes, bool bySystem) =>
         _pendingAuditEntries.Add(new PendingAuditEntry($"{ItemType}.{verb}", changes, bySystem));

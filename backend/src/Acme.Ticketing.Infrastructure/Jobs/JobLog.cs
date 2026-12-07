@@ -48,6 +48,9 @@ internal static partial class JobLog
     [LoggerMessage(EventId = 5019, Level = LogLevel.Information, Message = "Idempotency purge deleted {Deleted} records and {StaleFailures} stale job failure records")]
     public static partial void IdempotencyPurged(ILogger logger, int deleted, int staleFailures);
 
+    [LoggerMessage(EventId = 5022, Level = LogLevel.Information, Message = "Messaging purge deleted {Outbox} outbox rows, {Consumed} consumed records, {Dead} dead events, {Notifications} notification records, {DailyCounts} daily counters and {SoldOutMarks} sold-out marks")]
+    public static partial void MessagingPurged(ILogger logger, int outbox, int consumed, int dead, int notifications, int dailyCounts, int soldOutMarks);
+
     [LoggerMessage(EventId = 5020, Level = LogLevel.Warning, Message = "Job {Job} could not check its lease ({ExceptionType}); trying again later")]
     public static partial void JobLeaseCheckFailed(ILogger logger, string job, string exceptionType);
 

@@ -13,7 +13,7 @@ public sealed class JobSettingsTests
         new(new ApiFactoryOptions { Settings = settings.ToDictionary(s => s.Key, s => (string?)s.Value) });
 
     private static async Task<long> LeaseRowsAsync(ApiFactory factory) =>
-        await ScalarAsync<long>(factory.ConnectionString, "SELECT count(*) FROM job_leases");
+        await ScalarAsync<long>(factory.ConnectionString, "SELECT count(*) FROM job_leases WHERE name <> 'messaging-purge'");
 
     private static async Task WaitUntilAsync(Func<Task<bool>> condition)
     {

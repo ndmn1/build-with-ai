@@ -19,5 +19,9 @@
     <PackageReference Include="Microsoft.Extensions.Options.DataAnnotations" />
     <PackageReference Include="NodaTime" />
     <PackageReference Include="Microsoft.Extensions.Http.Resilience" />
+    <PackageReference Include="StackExchange.Redis" />
+    <PackageReference Include="RabbitMQ.Client" />
+    <PackageReference Include="MailKit" />
+    <PackageReference Include="AWSSDK.SimpleNotificationService" />
   </ItemGroup>
 </Project>

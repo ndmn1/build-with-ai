@@ -30,29 +30,31 @@ flowchart TB
 
     DB[("PostgreSQL<br/>data, audit_records, check_ins,<br/>job_leases, idempotency")]
 
-    Q["Queue (INT-02)<br/>RabbitMQ"]
-    C["Cache (INT-04)<br/>memory + Redis"]
-    S["Object storage (INT-05)<br/>S3-compatible"]
-    N["Notifications (INT-06)<br/>email + SMS"]
-    R["Real-time (INT-07)<br/>SignalR"]
+    Q["Broker (INT-02)<br/>RabbitMQ or in-process Memory, feature 012"]
+    C["Read cache (INT-04)<br/>memory + Redis, feature 011"]
+    S["Object storage (INT-05)<br/>S3-compatible, not built"]
+    N["Notification providers (INT-06)<br/>SMTP and SNS, feature 012"]
+    R["Live clients (INT-07)<br/>SignalR hub + Redis backplane, feature 012"]
 
     Client -->|"/api/v1, bearer token"| MW
+    Client <-->|"/api/v1/live"| R
     IdP -.->|"token validation keys"| MW
     INF --> DB
     INF -->|"IPaymentGateway"| Pay
-    INF -.-> Q
-    INF -.-> C
+    INF --> Q
+    INF --> C
     INF -.-> S
-    INF -.-> N
-    INF -.-> R
+    INF --> N
+    INF --> R
 
     classDef later stroke-dasharray:5 5,fill:none
-    class Q,C,S,N,R later
+    class S later
 ```
 
-Solid arrows exist today. Dashed boxes are the Phase 2 seams, not built; [integrations.md](integrations.md)
+Solid arrows exist. The dashed box (object storage) is the one Phase 2 seam still not built; [integrations.md](integrations.md)
 lists the interface, provider folder and emulator for each. The jobs run in the API process and
-coordinate through the database, so several copies of the service do not run a job twice.
+coordinate through the database, so several copies of the service do not run a job twice. Events, notifications and live
+updates are off until switched on; the section "Events, notifications and live updates" shows their three paths.
 
 ## Layers and dependency direction
 
@@ -421,21 +423,62 @@ POST /events/{eventId}/check-ins   (401 → 429 → 403 → Idempotency-Key → 
   `CheckInService`; the attendance summary can be served from a cache (`INT-04`) because it is one read-only query with a tenant
   scoped key.
 
+## Events, notifications and live updates (feature 012)
+
+One write path feeds three: the event outbox, the notification path and the live path. Each is off unless switched on (`Messaging`, `Notifications`, `Live`); with all off the service behaves as before.
+
+```mermaid
+flowchart LR
+    subgraph Path1["Path 1: events"]
+        direction TB
+        REQ["Request or job<br/>(purchase, pay, refund, check-in, event change)"]
+        ENT["Entities raise domain events<br/>(Order, CheckIn, Event, TicketType)"]
+        TX[("PostgreSQL, one transaction:<br/>the change + outbox_messages row")]
+        REL["OutboxRelayService<br/>(every copy; claim, confirm)"]
+        BRK["Broker<br/>acme.events exchange"]
+        REQ --> ENT --> TX --> REL --> BRK
+    end
+
+    subgraph Path2["Path 2: notifications"]
+        direction TB
+        QN["queue acme.q.notifications"] --> CN["NotificationConsumer<br/>plans rows in notification_messages<br/>(+ consumed_messages, same transaction)"]
+        CN --> DISP["NotificationDispatchService<br/>claim, template, send, retry<br/>per-channel breaker"]
+        DISP --> PRV["SMTP / SNS<br/>(Mailpit locally)"]
+    end
+
+    subgraph Path3["Path 3: live updates"]
+        direction TB
+        QL["queue acme.q.live-updates"] --> CL["LiveUpdateConsumer<br/>reads current figures, coalesces"]
+        CL --> HUB["SignalR groups t:tenant:kind<br/>(Redis backplane across copies)"]
+        HUB --> SCR["Organizer and door screens"]
+    end
+
+    BRK --> QN
+    BRK --> QL
+    OPS["ticketing-ops<br/>(dead events: list, replay, remove)"] -.->|"database only"| TX
+```
+
+- **Path 1** guarantees an event exists if and only if its change committed (same transaction), and is delivered at least once. [ADR 0026](adr/0026-domain-events-through-an-entity-raised-outbox.md).
+- **Path 2** never sends from the request, plans before it sends, and does not spend retries during a provider outage. [ADR 0027](adr/0027-notifications-plan-then-dispatch-with-an-outage-safe-retry-rule.md).
+- **Path 3** is push-only and best effort; a client reloads on `connected` and `resync`. Groups are built only by `LiveKinds`. [ADR 0028](adr/0028-live-updates-signalr-groups-by-update-kind-and-a-redis-backplane.md), [live-updates.md](live-updates.md).
+- **Operators** handle dead events with `ticketing-ops`, which touches only the database; the running service republishes a replay. [ADR 0029](adr/0029-an-operations-tool-for-dead-events.md), [operations/messaging.md](operations/messaging.md).
+- The consumer runner is the one place every consumer gets its tenant scope: the envelope names a tenant and the database row confirms it (`FR-1207`). The architecture tests that keep the layers clean are listed in
+  [integrations.md](integrations.md#checks-that-keep-the-rule-true).
+
 ## Phase 2 seams
 
-Phase 2 items (queue, cache, object storage, notifications, real-time, service-to-service auth) are not
-built yet. Each will be added the same way the database and the payment gateway were: an interface in
+The Phase 2 items still open are object storage and service-to-service auth; the queue, cache, notifications and real-time items were promoted and built in features 011 and 012. Each is added the same way the database and the payment gateway were: an interface in
 `Application/Abstractions`, an implementation in Infrastructure registered in `AddInfrastructure`,
 with no change to Domain or to existing use cases. [integrations.md](integrations.md) has the table of
-the five cloud integrations (interface, provider folder, emulator, tenant rule, what stays unchanged).
+the integrations (interface, provider folder, emulator, tenant rule, what stays unchanged).
 `ICorrelationContext` is the value message publishers will forward. The seams left by features 002 to 006:
 
-- **Cache (`INT-04`)**: a cached decorator of `IOrganizerDirectory`, invalidated on suspension so it
-  keeps "next request" semantics; the rate limiter's partition key function, for a shared Redis-backed
-  limiter instead of per-instance counters; and, from feature 003, cached decorators of the venue and
-  ticket type reads (`IVenueRepository.GetByIdAsync`/`SearchAsync`, `ITicketTypeRepository`), with
-  tenant-scoped keys and invalidation on each write. The lock and change paths must keep reading the
-  database.
+- **Cache (`INT-04`)**: built in feature 011 for venues, events and ticket types as decorators of the
+  application services ([ADR 0024](adr/0024-read-cache-as-service-decorators-with-scope-tokens.md),
+  [ADR 0025](adr/0025-failure-and-recovery-of-the-read-cache.md)): tenant-first keys, invalidation by replacing a
+  scope token, compare-and-store, live ticket counts, a database epoch for recovery. Still open: a cached
+  decorator of `IOrganizerDirectory` (invalidated on suspension to keep "next request" semantics) and the rate
+  limiter's partition key function, for a shared Redis-backed limiter instead of per-instance counters.
 - **Object storage (`INT-05`)**: `Venue` can gain an image reference without changing existing fields.
 - **Service-to-service auth (`SEC-03`)**: permission policies don't care where a permission comes from,
   so a handler that maps client-credentials scopes to the same `Permissions` sits next to
@@ -473,13 +516,20 @@ Each decision is an ADR in [adr/](adr/README.md).
 | [0021](adr/0021-shared-settlement-and-item-backoff.md) | One settlement path, item backoff, skew-tolerant clock | Requests and jobs behave the same and a bad item cannot block the rest |
 | [0022](adr/0022-check-in-as-append-only-record.md) | Check-in as an append-only record, derived state | One valid scan admits a ticket and history is never rewritten |
 | [0023](adr/0023-cursor-paging-and-refusal-statuses.md) | Cursor paging, refusals as 404 and 422, lookups as POST | Replays of a refusal are identical and codes stay out of URLs |
+| [0024](adr/0024-read-cache-as-service-decorators-with-scope-tokens.md) | Read cache as service decorators with scope tokens | A cached answer is never older than an acknowledged write, and the cache can be off |
+| [0025](adr/0025-failure-and-recovery-of-the-read-cache.md) | Failure and recovery of the read cache | A slow or dead Redis changes no answer, and recovery needs no operator |
+| [0026](adr/0026-domain-events-through-an-entity-raised-outbox.md) | Domain events through an entity-raised outbox | A change and its event commit together, and a broker outage loses nothing |
+| [0027](adr/0027-notifications-plan-then-dispatch-with-an-outage-safe-retry-rule.md) | Notifications: plan, then dispatch, with an outage-safe retry rule | A provider outage never slows a purchase or burns retries, and a message is planned once |
+| [0028](adr/0028-live-updates-signalr-groups-by-update-kind-and-a-redis-backplane.md) | Live updates: SignalR groups by update kind and a Redis backplane | One organizer's screen never receives another's data, and a push crosses copies |
+| [0029](adr/0029-an-operations-tool-for-dead-events.md) | An operations tool for dead events | Operators can list and replay failures with no new endpoint and no broker credentials |
 
 ## Delivery
 
 - CI ([ci.yml](../.github/workflows/ci.yml)): `build-test` (locked restore, format, 0-warning build,
   tests with an 80 % Domain + Application line-coverage gate, pending-model check, migration bundle)
-  and `security` (vulnerable packages, gitleaks over full history) run in parallel; `image` runs only
-  when both pass.
+  `cache-tests` and `messaging-tests` (the whole integration suite again with the cache on or unreachable, and with events on in memory, on RabbitMQ or unreachable), and
+  `security` (vulnerable packages, gitleaks over full history, the messaging secrets absent from committed files) run in parallel; `image` runs only
+  when all pass and checks that `ticketing-ops` and the templates are in the image.
 - Image ([Dockerfile](../backend/Dockerfile)): multi-stage, chiseled ASP.NET Core runtime pinned by digest,
   non-root `app` user, no secrets.
 - Migrations are applied at startup only in Development; deployments run the migration bundle.

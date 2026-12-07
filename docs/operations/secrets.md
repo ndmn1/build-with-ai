@@ -11,7 +11,7 @@ A secret is a setting whose value would let someone read data or act as the serv
 leaked: a database password, a provider API key, a token signing key. Everything else the service reads
 (timeouts, limits, URLs, claim names) is ordinary configuration and may live in `appsettings.json`.
 The full list of settings is in the README [Configuration](../../README.md#configuration) section; its
-**Secret** column marks the three below and no others.
+**Secret** column marks the seven below and no others.
 
 ## The secrets
 
@@ -19,7 +19,13 @@ The full list of settings is in the README [Configuration](../../README.md#confi
 |---|---|---|---|---|
 | `Database:ConnectionString` | `Database__ConnectionString` | PostgreSQL connection, including the password | Local: user secrets. Deployed: the platform's secret store | Required |
 | `Payments:ApiKey` | `Payments__ApiKey` | Bearer key for the payment provider (`Http` provider only) | Local: user secrets or `.env` (`Payments__ApiKey`). Deployed: the platform's secret store | Required while `Payments:Provider` is `Http`, which every deployed environment needs |
+| `Cache:Redis:ConnectionString` | `Cache__Redis__ConnectionString` | Redis connection of the read cache, including its password (feature 011) | Local: user secrets or `.env` (`Cache__Redis__ConnectionString`). Deployed: the platform's secret store | Required only while `Cache:Enabled` is `true` with provider `Redis`; never in `appsettings*.json` |
+| `Messaging:RabbitMq:ConnectionString` | `Messaging__RabbitMq__ConnectionString` | RabbitMQ connection (`amqp://user:pass@host:5672/vhost`) of the event relay and consumers (feature 012) | Local: user secrets or `.env` (`Messaging__RabbitMq__ConnectionString`; the password is `RABBITMQ_PASSWORD`). Deployed: the platform's secret store | Required only while `Messaging:Enabled` is `true` with provider `RabbitMq`; never in `appsettings*.json` |
+| `Notifications:Email:Smtp:Password` | `Notifications__Email__Smtp__Password` | SMTP relay password (feature 012) | Local: empty for Mailpit; a real relay's password from user secrets. Deployed: the platform's secret store | Required only while `Notifications:Email:Smtp:Username` is set; never in `appsettings*.json` |
+| `Live:Backplane:ConnectionString` | `Live__Backplane__ConnectionString` | Redis connection of the SignalR backplane, separate from the cache's (feature 012) | Local: user secrets or `.env`. Deployed: the platform's secret store | Required only while `Live:Backplane:Provider` is `Redis`; never in `appsettings*.json` |
 | `Authentication:Schemes:Bearer:SigningKeys` | none | Local development tokens made by `dotnet user-jwts` | Local: user secrets, written by `dotnet user-jwts` | **Never present when deployed**: startup refuses it |
+
+The SNS SMS sender has no secret setting: it reads AWS credentials from the default credential chain (an instance or task role, or variables a secret store injects), never from a setting.
 
 A deployed environment validates tokens against the identity provider's published keys
 (`Authentication:Schemes:Bearer:Authority`), so it holds no signing key at all.
@@ -27,7 +33,7 @@ A deployed environment validates tokens against the identity provider's publishe
 ## How a deployed environment supplies them
 
 The service reads its settings from environment variables, using `__` for the section separator. The
-contract is therefore the same for every platform: **the platform's secret store fills the two
+contract is therefore the same for every platform: **the platform's secret store fills the
 environment variables above before the process starts**. AWS Secrets Manager is the chosen target store
 (configuration decision `SEC03`); the same contract holds for any other store that can inject
 environment variables (Kubernetes secrets, a CI/CD variable store, a parameter store). The service
@@ -50,7 +56,7 @@ The settings are read once, when the process starts (`IOptions`, validated at st
 re-reads them while running). A new value therefore reaches a running copy only after the copy
 restarts:
 
-1. Create the new value (new database password, new provider key) and keep the old one valid.
+1. Create the new value (new database password, new provider key, new Redis, RabbitMQ or SMTP password) and keep the old one valid.
 2. Update the secret in the store.
 3. Restart the copies one at a time (a rolling restart) and watch `/health/ready` return `200` on each
    before the next.
@@ -72,7 +78,18 @@ its value. Each has a test in
 | `Payments:Provider` empty or `Simulated` in Staging or Production | Startup fails naming `Payments:Provider` | same |
 | `Authentication:Schemes:Bearer:SigningKeys` present outside Development and Testing | Startup fails naming `SigningKeys` | same |
 | `Authentication:Schemes:Bearer:RequireHttpsMetadata` false, or `Authority` not `https`, outside Development and Testing | Startup fails naming the key | same |
+| `Cache:Redis:ConnectionString` empty while the cache is enabled with the `Redis` provider | Startup fails naming `Cache:Redis:ConnectionString` | `A_missing_redis_connection_string_stops_the_start_and_names_the_key` |
+| `Cache:Redis:ConnectionString` present but not a valid connection string | Startup fails naming the key and never repeating the value | `An_unparseable_redis_connection_string_is_refused_without_repeating_it` |
+| `Messaging:RabbitMq:ConnectionString` empty while events are on with the `RabbitMq` provider | Startup fails naming `Messaging:RabbitMq:ConnectionString` | `MessagingOptionsValidatorTests` (unit) |
+| `Notifications:Email:Smtp:Password` empty while `Username` is set | Startup fails naming `Notifications:Email:Smtp:Password` | `NotificationOptionsValidatorTests` (unit) |
+| `Live:Backplane:ConnectionString` empty while the backplane is `Redis` | Startup fails naming `Live:Backplane:ConnectionString` | `LiveOptionsValidatorTests` (unit) |
 | `Database:ApplyMigrationsOnStartup` true in Production | Startup fails naming it | `Startup_fails_when_migrations_would_be_applied_in_production` |
+
+None of the three new messages repeats a value: the options are validated by messages that name the key only (`OptionRules`), and the options are logged without the secrets.
+
+**A secret in a committed file** is not refused by the running service (which cannot see the repository) but is caught by two checks that run in every pipeline: the architecture test
+[CommittedSecretsTests](../../backend/tests/Acme.Ticketing.ArchitectureTests/CommittedSecretsTests.cs), which fails if any `appsettings*.json` holds a value for any of the six secret settings other than the signing key (the signing key is covered by the startup refusal above), and the gitleaks history scan of the `security` job. The `security` job also fails if the three messaging secret names carry a value in a committed
+file other than the placeholders of `.env.example` (`SEC-08`).
 
 **Not detected:** a value that is present but wrong or a placeholder (for example the `change-me`
 password of `.env.example`, or a key that the provider has revoked). The service only checks that a

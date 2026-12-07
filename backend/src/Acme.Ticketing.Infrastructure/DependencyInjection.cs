@@ -5,10 +5,12 @@ using Acme.Ticketing.Application.Events;
 using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Application.TicketTypes;
 using Acme.Ticketing.Application.Venues;
+using Acme.Ticketing.Infrastructure.Caching;
 using Acme.Ticketing.Infrastructure.CheckIns;
 using Acme.Ticketing.Infrastructure.Hosting;
 using Acme.Ticketing.Infrastructure.Idempotency;
 using Acme.Ticketing.Infrastructure.Jobs;
+using Acme.Ticketing.Infrastructure.Messaging;
 using Acme.Ticketing.Infrastructure.Options;
 using Acme.Ticketing.Infrastructure.Payments;
 using Acme.Ticketing.Infrastructure.Persistence;
@@ -65,12 +67,13 @@ public static class DependencyInjection
 
             // Order matters: the audit trail first, while a delete is still a delete, adds its records to the
             // same save; soft delete then turns a delete into an update; tenant and version/actor stamping
-            // run last, so they stamp the new audit records too (research R29).
+            // run last, so they stamp the new audit records too (research R29). The outbox interceptor is last of all: it needs the tenant already stamped on inserted entities and adds its rows in the same save (feature 012, research R113).
             options.AddInterceptors(
                 sp.GetRequiredService<AuditTrailInterceptor>(),
                 sp.GetRequiredService<SoftDeleteInterceptor>(),
                 sp.GetRequiredService<TenantStampingInterceptor>(),
-                sp.GetRequiredService<AuditVersionInterceptor>());
+                sp.GetRequiredService<AuditVersionInterceptor>(),
+                sp.GetRequiredService<OutboxInterceptor>());
 
             // The API's exception handler logs every failed request once, with its correlation ID, so
             // EF Core's own error events for the same failure are lowered to Debug (API-07).
@@ -100,10 +103,16 @@ public static class DependencyInjection
         services.AddPayments(configuration);
         services.AddScoped<DevDataSeeder>();
 
+        // The optional read cache behind IReadCache: Redis or memory provider, guard, epoch and readiness check (INT-04).
+        services.AddReadCache(configuration);
+
         services.AddHostedService<DatabaseInitializerHostedService>();
 
         // Background jobs: stores, tenant scopes and one hosted service per job, started after the initializer (INT-01).
         services.AddJobs();
+
+        // Domain-event messaging: stores and the transport chosen by Messaging:Provider (INT-02).
+        services.AddMessaging(configuration);
 
         // Database spans come from the provider, so they are registered here, not in the Api (DAT-02, R14).
         services.ConfigureOpenTelemetryTracerProvider(tracing => tracing.AddNpgsql());

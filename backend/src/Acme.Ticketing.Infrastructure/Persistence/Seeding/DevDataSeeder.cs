@@ -1,8 +1,10 @@
 using Acme.Ticketing.Application.Abstractions;
+using Acme.Ticketing.Application.Caching;
 using Acme.Ticketing.Application.Identity;
 using Acme.Ticketing.Domain.CheckIns;
 using Acme.Ticketing.Domain.Common;
 using Acme.Ticketing.Domain.Events;
+using Acme.Ticketing.Domain.Notifications;
 using Acme.Ticketing.Domain.Orders;
 using Acme.Ticketing.Domain.Organizers;
 using Acme.Ticketing.Domain.TicketTypes;
@@ -12,6 +14,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Acme.Ticketing.Infrastructure.Persistence.Seeding;
 
@@ -111,7 +114,28 @@ public sealed partial class DevDataSeeder(
         await SeedEventVenuesAndTicketTypesAsync(cancellationToken);
         await SeedOrdersAsync(cancellationToken);
         await SeedCheckInsAsync(cancellationToken);
+        await SeedNotificationsAsync(cancellationToken);
+        await InvalidateCacheAsync();
         return inserted;
+    }
+
+    /// <summary>
+    /// Replaces the venue, event and ticket type scopes of each seeded organizer, so a cache that outlived a restart cannot show answers from
+    /// before the seed (feature 011 research R108). A failure is handled by the invalidator and never stops the seeder.
+    /// </summary>
+    private async Task InvalidateCacheAsync()
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        if (!scope.ServiceProvider.GetRequiredService<IOptions<CacheOptions>>().Value.Enabled)
+        {
+            return;
+        }
+
+        var invalidator = scope.ServiceProvider.GetRequiredService<CacheInvalidator>();
+        foreach (var organizerId in VenueSamples.Select(v => v.OrganizerId).Append(DefaultOrganizerId).Distinct())
+        {
+            await invalidator.InvalidateAsync(CacheInvalidator.ScopesForSeeder(organizerId, organizerId == DefaultOrganizerId ? SeedEventIds : []));
+        }
     }
 
     private async Task SeedOrganizersAsync(CancellationToken cancellationToken)
@@ -203,6 +227,7 @@ public sealed partial class DevDataSeeder(
 
         if (missing.Count > 0)
         {
+            DiscardDomainEvents(dbContext);
             await dbContext.SaveChangesAsync(cancellationToken);
             LogSeeded(logger, missing.Count, environment.EnvironmentName);
         }
@@ -274,6 +299,7 @@ public sealed partial class DevDataSeeder(
         dbContext.ChangeTracker.DetectChanges();
         if (venuesSet + ticketTypesAdded > 0)
         {
+            DiscardDomainEvents(dbContext);
             await dbContext.SaveChangesAsync(cancellationToken);
             LogSeededTicketTypes(logger, venuesSet, ticketTypesAdded, environment.EnvironmentName);
         }
@@ -344,6 +370,7 @@ public sealed partial class DevDataSeeder(
 
         if (added > 0)
         {
+            DiscardDomainEvents(dbContext);
             await dbContext.SaveChangesAsync(cancellationToken);
             LogSeededOrders(logger, added, environment.EnvironmentName);
         }
@@ -399,10 +426,61 @@ public sealed partial class DevDataSeeder(
 
         if (added > 0)
         {
+            DiscardDomainEvents(dbContext);
             await dbContext.SaveChangesAsync(cancellationToken);
             LogSeededCheckIns(logger, added, environment.EnvironmentName);
         }
     }
+
+    /// <summary>
+    /// Feature 012 (research R136): notification settings for the default organizer (on, its own name as sender, attendee email on) and one
+    /// alert preference for its sample administrator with an <c>order-paid</c> subscription by email, so the notification quickstart
+    /// works at once. Each is added only when the organizer has none (the settings) or none for that user (the alert), so a re-run adds
+    /// nothing and a developer's own change is kept.
+    /// </summary>
+    private async Task SeedNotificationsAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<TenantContext>().Use(DefaultOrganizerId);
+        var dbContext = scope.ServiceProvider.GetRequiredService<TicketingDbContext>();
+
+        var added = 0;
+        if (!await dbContext.NotificationSettings.AnyAsync(cancellationToken))
+        {
+            dbContext.Add(NotificationSettings.Create(true, NotificationSettings.DefaultLanguage, "Default organizer", null, null, true, false));
+            added++;
+        }
+
+        if (!await dbContext.AlertPreferences.AnyAsync(a => a.UserId == SampleAdminUserId, cancellationToken))
+        {
+            dbContext.Add(AlertPreference.Create(SampleAdminUserId, SampleAdminEmail, null, [new AlertSubscriptionRequest(AlertKind.OrderPaid, ChannelRules.Email)]));
+            added++;
+        }
+
+        if (added > 0)
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+            LogSeededNotifications(logger, added, environment.EnvironmentName);
+        }
+    }
+
+    /// <summary>
+    /// Seed rows are not business activity: the domain events their entities raised are forgotten, so the seeder never writes an outbox
+    /// row, whether or not <c>Messaging:Enabled</c> is on (otherwise a host start would flood the outbox and, with notifications on,
+    /// send confirmations for orders nobody placed).
+    /// </summary>
+    private static void DiscardDomainEvents(TicketingDbContext dbContext)
+    {
+        dbContext.ChangeTracker.DetectChanges();
+        foreach (var entry in dbContext.ChangeTracker.Entries<IRaisesDomainEvents>().ToList())
+        {
+            entry.Entity.ClearPendingDomainEvents();
+        }
+    }
+
+    private const string SampleAdminUserId = "test-admin";
+
+    private const string SampleAdminEmail = "admin@example.test";
 
     private const string SampleDoorStaffId = "dora";
 
@@ -469,6 +547,9 @@ public sealed partial class DevDataSeeder(
             return null;
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Seeded {Count} sample notification records in {Environment}")]
+    private static partial void LogSeededNotifications(ILogger logger, int count, string environment);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Seeded {Count} sample check-ins in {Environment}")]
     private static partial void LogSeededCheckIns(ILogger logger, int count, string environment);

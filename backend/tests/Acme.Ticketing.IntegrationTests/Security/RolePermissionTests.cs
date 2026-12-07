@@ -1,6 +1,9 @@
 using System.Net;
 using System.Net.Http.Json;
+using Acme.Ticketing.Application.Identity;
 using Acme.Ticketing.IntegrationTests.Infrastructure;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Acme.Ticketing.IntegrationTests.Security;
 
@@ -254,6 +257,28 @@ public sealed class RolePermissionTests(ApiFactory factory) : IntegrationTestBas
 
         await ShouldBeForbiddenAsync(response);
     }
+    /// <summary>
+    /// Feature 012 (T011): the two notification permissions exist as authorization policies and only organizer-admin holds them
+    /// (the HTTP matrix for the ten operations is added with the endpoints in US4).
+    /// </summary>
+    [Theory]
+    [InlineData(TestTokens.OrganizerAdmin, true)]
+    [InlineData(TestTokens.EventManager, false)]
+    [InlineData(TestTokens.DoorStaff, false)]
+    [InlineData("attendee", false)]
+    [InlineData("guest", false)]
+    public async Task Only_organizer_admin_holds_the_notification_policies(string role, bool held)
+    {
+        var provider = Factory.Services.GetRequiredService<IAuthorizationPolicyProvider>();
+        var permissions = RolePermissions.For([role]);
+
+        foreach (var permission in new[] { Permissions.NotificationsRead, Permissions.NotificationsManage })
+        {
+            (await provider.GetPolicyAsync(permission)).ShouldNotBeNull();
+            permissions.Contains(permission).ShouldBe(held);
+        }
+    }
+
     private static HttpRequestMessage NewResourceRequest(string method, string url)
     {
         var request = new HttpRequestMessage(new HttpMethod(method), url);

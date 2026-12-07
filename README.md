@@ -10,7 +10,8 @@ permissions and the audit trail; feature 003 adds **Venues**, an optional venue 
 **Ticket types** per event, with the venue capacity enforced under concurrency; feature 004 adds **Orders**
 (idempotent purchase, seat holds, payment through a sandbox provider); feature 005 adds the background
 jobs that expire orders, settle payments and purge idempotency keys; feature 006 adds **Check-in**; feature
-007 closes the documentation and the compliance report.
+007 closes the documentation and the compliance report; feature 011 adds an optional Redis read cache; feature 012 adds domain events with an outbox and a
+RabbitMQ broker, email and SMS notifications, live updates over SignalR with a Redis backplane, and an operations tool for dead events (each is off until switched on).
 
 The backend lives in [`backend/`](backend). The frontend apps (organizer portal, storefront, check-in)
 will live in `web/` from feature 008. Shared files stay at the root: `docker-compose.yml`,
@@ -20,8 +21,10 @@ Specifications live in [`specs/`](specs/). The decisions behind the code are in
 [configuration.md](configuration.md), [backend-scaffold-checklist.md](backend-scaffold-checklist.md)
 and [docs/architecture.md](docs/architecture.md). How each checklist item was met is in the
 [compliance report](docs/compliance-report.md); where secrets live in a deployed environment is in
-[docs/operations/secrets.md](docs/operations/secrets.md); where each future cloud integration plugs in is in
-[docs/integrations.md](docs/integrations.md).
+[docs/operations/secrets.md](docs/operations/secrets.md); where each cloud integration plugs in is in
+[docs/integrations.md](docs/integrations.md). Events and the operations tool: [docs/operations/messaging.md](docs/operations/messaging.md);
+notifications: [docs/operations/notifications.md](docs/operations/notifications.md); the live updates contract for frontends:
+[docs/live-updates.md](docs/live-updates.md).
 
 ## Prerequisites
 
@@ -37,8 +40,9 @@ From a fresh clone to a running, ready service:
 
 ```bash
 git config core.hooksPath .githooks          # enables the commit-message check
-cp .env.example .env                          # then set POSTGRES_PASSWORD in .env
-docker compose up -d                          # starts only PostgreSQL
+cp .env.example .env                          # then set POSTGRES_PASSWORD and REDIS_PASSWORD in .env
+docker compose up -d                          # starts PostgreSQL and Redis (the read cache, off unless you turn it on, see below)
+                                              # docker compose --profile messaging up -d also starts RabbitMQ and Mailpit (see Events, notifications and live updates)
 cd backend                                    # every dotnet command below runs from backend/
 dotnet tool restore                           # dotnet-ef and reportgenerator
 
@@ -50,6 +54,18 @@ dotnet run --project src/Acme.Ticketing.Api   # Development: applies migrations,
 ```
 
 `Timeout=5` makes a lost database show up on `/health/ready` within seconds.
+
+The read cache (venues, events, ticket types) is **off by default**. To use it locally, set the secret connection string
+(same password as `REDIS_PASSWORD`) and switch it on; to switch it off again, set `Cache:Enabled` to `false` or remove the key:
+
+```bash
+dotnet user-secrets set "Cache:Redis:ConnectionString" "localhost:6379,password=<REDIS_PASSWORD from .env>,abortConnect=false" \
+  --project src/Acme.Ticketing.Api
+dotnet run --project src/Acme.Ticketing.Api --Cache:Enabled=true --Cache:Provider=Redis
+```
+
+To see a hit, read the same event twice and watch the `cache.hits` counter of the `Acme.Ticketing.Cache` meter, or look at the keys with
+`docker compose exec redis redis-cli -a "$REDIS_PASSWORD" --no-auth-warning KEYS "*"` (keys start with the tenant ID; never log them).
 
 | URL | What |
 |---|---|
@@ -294,6 +310,81 @@ Three jobs run inside the API: `order-expiry`, `payment-settlement` and `idempot
 Run only the job tests with `dotnet test tests/Acme.Ticketing.IntegrationTests -c Release --filter "FullyQualifiedName~Jobs"`
 (a few take several seconds because they run the real loop).
 
+### Read cache (feature 011)
+
+Settings are in section `Cache` (defaults in `appsettings.json`). With `Cache:Enabled=false` (the default) no other `Cache` key is read or
+needed and the service behaves as before. Design: [ADR 0024](docs/adr/0024-read-cache-as-service-decorators-with-scope-tokens.md) and
+[ADR 0025](docs/adr/0025-failure-and-recovery-of-the-read-cache.md). Metrics, logs and readiness are in
+[specs/011-redis-cache/contracts/telemetry.md](specs/011-redis-cache/contracts/telemetry.md).
+
+| Key | Default | Valid values | Secret |
+|---|---|---|---|
+| `Cache:Enabled` | `false` | `true` turns the cache on | no |
+| `Cache:Provider` | `Redis` | `Redis`, or `Memory` (correct for one copy only; warns outside Development) | no |
+| `Cache:TtlSeconds` | `300` | 1 – 86 400; how long a kept answer lives | no |
+| `Cache:OperationTimeoutMilliseconds` | `200` | 10 – 5 000; the longest the service waits for the cache before reading the database | no |
+| `Cache:EpochCheckSeconds` | `2` | 1 – 60; how often a copy re-reads the database epoch | no |
+| `Cache:Breaker:FailuresBeforeOpen` / `OpenSeconds` | `5` / `15` | 1 – 100 / 1 – 600 | no |
+| `Cache:Redis:ConnectionString` | — | required and parseable when enabled with `Redis`; the message names the key, never the value | **yes**: user secrets locally (`dotnet user-secrets set Cache:Redis:ConnectionString …`), `Cache__Redis__ConnectionString` from a secret store when deployed |
+
+The integration suite can run with the cache on or on but unreachable: set `ACME_TEST_CACHE=redis` or `ACME_TEST_CACHE=unreachable`
+(CI runs both). The cache performance test (`Category=Performance`, `CachePerformanceTests`) runs locally only.
+
+### Events, notifications and live updates (feature 012)
+
+Three sections, `Messaging`, `Notifications` and `Live`, each with an `Enabled` switch that defaults to `false`. While a switch is off, nothing else in its section is read or required and the service behaves as before.
+`Notifications` and `Live` need `Messaging`. Design: [ADR 0026](docs/adr/0026-domain-events-through-an-entity-raised-outbox.md) to [ADR 0029](docs/adr/0029-an-operations-tool-for-dead-events.md). Full tables with every rule:
+[specs/012-messaging-notifications-realtime/contracts/settings.md](specs/012-messaging-notifications-realtime/contracts/settings.md). Changes apply on restart.
+
+**Local run.** `docker compose --profile messaging up -d` starts RabbitMQ (management UI <http://localhost:15672>) and Mailpit (mail UI <http://localhost:8025>); set `RABBITMQ_PASSWORD` in `.env`. Then:
+
+```bash
+dotnet user-secrets set "Messaging:RabbitMq:ConnectionString" "amqp://acme:<RABBITMQ_PASSWORD from .env>@localhost:5672/" --project src/Acme.Ticketing.Api
+dotnet run --project src/Acme.Ticketing.Api --Messaging:Enabled=true --Live:Enabled=true   --Notifications:Enabled=true --Notifications:Email:FromAddress=tickets@acme.test   --Notifications:Email:Smtp:Host=localhost --Notifications:Email:Smtp:Port=1025 --Notifications:Email:Smtp:Security=None
+```
+
+(`.env.example` lists the same keys in environment form: `Notifications__Email__FromAddress` and so on.)
+
+Without Docker, add `--Messaging:Provider=Memory` (one copy only). Open Mailpit after a paid order to read the confirmation. Dead events: `dotnet run --project src/Acme.Ticketing.Operations -- events dead list`
+([docs/operations/messaging.md](docs/operations/messaging.md)).
+
+| Key | Default | Valid values | Secret |
+|---|---|---|---|
+| `Messaging:Enabled` | `false` | master switch for events | no |
+| `Messaging:Provider` | `RabbitMq` | `RabbitMq`, or `Memory` (one copy only; logged at start) | no |
+| `Messaging:WorkersEnabled` | `true` | `false` makes this copy API-only (no relay, consumers or dispatcher) | no |
+| `Messaging:RabbitMq:ConnectionString` | — | required with `RabbitMq`; `amqp://user:pass@host:5672/vhost` | **yes**: user secrets locally, `Messaging__RabbitMq__ConnectionString` from a secret store when deployed |
+| `Messaging:RabbitMq:Prefetch` / `PublishTimeoutMilliseconds` | 16 / 5 000 | 1 – 500 / 100 – 60 000 | no |
+| `Messaging:Outbox:PollIntervalMilliseconds` / `BatchSize` / `ClaimSeconds` | 500 / 100 / 60 | 100 – 60 000 / 1 – 1 000 / 10 – 600 and above the publish timeout | no |
+| `Messaging:Outbox:BreakerFailures` / `BreakerOpenSeconds` | 5 / 15 | 1 – 100 / 1 – 600 | no |
+| `Messaging:Outbox:LagWarnSeconds` / `RetentionDays` | 60 / 7 | 5 – 86 400 (readiness `Degraded` beyond it) / 1 – 365 | no |
+| `Messaging:Consumers:MaxAttempts` / `RetryBaseSeconds` / `RetryMaxSeconds` | 5 / 10 / 600 | 1 – 20 / 1 – 3 600 / base – 86 400 | no |
+| `Messaging:Consumers:ConsumedRetentionDays` / `DeadRetentionDays` | 14 / 90 | outbox retention – 365 / 1 – 3 650 | no |
+| `Notifications:Enabled` | `false` | needs `Messaging:Enabled` | no |
+| `Notifications:Email:Provider` / `Sms:Provider` | `Smtp` / `Recording` | `Smtp` or `Recording` / `Sns` or `Recording` | no |
+| `Notifications:Email:FromAddress` | — | required and valid when on: the verified sender identity | no |
+| `Notifications:Email:Smtp:Host` / `Port` / `Security` | — / 587 / `StartTls` | `None` (Mailpit, Development only), `StartTls`, `Tls` | no |
+| `Notifications:Email:Smtp:Username` / `Password` | — | the password is required when a user name is set | password: **yes**: user secrets, `Notifications__Email__Smtp__Password` from a secret store |
+| `Notifications:Sms:Sns:Region` / `ServiceUrl` | — | region required for `Sns`; credentials from the default AWS chain; `ServiceUrl` for an emulator | no |
+| `Notifications:TemplatesPath` / `DefaultLanguage` | `templates` / `en` | a directory / a shipped language | no |
+| `Notifications:MaxAttempts` / `RetryBaseSeconds` / `RetryMaxSeconds` / `MessageTtlHours` | 6 / 30 / 3 600 / 24 | 1 – 20 / 1 – 3 600 / base – 86 400 / 1 – 168 | no |
+| `Notifications:PollIntervalMilliseconds` / `DispatchBatchSize` / `Concurrency` | 1 000 / 50 / 8 | 100 – 60 000 / 1 – 500 / 1 – 64 | no |
+| `Notifications:ClaimSeconds` / `SendTimeoutSeconds` | 120 / 30 | claim above send timeout and at most 900 / 1 – 120 | no |
+| `Notifications:BreakerFailures` / `BreakerOpenSeconds` | 5 / 30 | 1 – 100 / 1 – 600 | no |
+| `Notifications:DailyCapPerOrganizer` / `RecordRetentionDays` / `MaxTicketsListed` | 1 000 / 30 / 20 | 1 – 1 000 000 / 1 – 365 / 1 – 200 | no |
+| `Notifications:TestMessagesPerMinute` | 5 | 1 – 60; the `notification-test` rate-limit policy | no |
+| `Live:Enabled` | `false` | needs `Messaging:Enabled` | no |
+| `Live:Backplane:Provider` | `None` | `Redis` (several copies), or `None` (this copy only; warning at start) | no |
+| `Live:Backplane:ConnectionString` | — | required with `Redis`; separate from the cache's Redis settings | **yes**: user secrets locally, `Live__Backplane__ConnectionString` from a secret store when deployed |
+| `Live:AllowQueryStringToken` | `false` | accept `access_token` in the query (browser WebSocket) | no |
+| `Live:MaxConnectionsPerUser` / `MaxConnectionsPerOrganizer` | 5 / 200 | 1 – 100 / 1 – 10 000; **per copy** | no |
+| `Live:MaxUpdateBytes` / `MaxUpdatesPerSecondPerSubscriber` | 4 096 / 4 | 256 – 65 536 / 1 – 50 | no |
+| `Live:SendTimeoutMilliseconds` / `KeepAliveSeconds` / `ClientTimeoutSeconds` / `BufferBytes` | 2 000 / 15 / 45 / 65 536 | 100 – 60 000 / 1 – 120 / twice the keep-alive – 600 / 4 096 – 1 048 576 | no |
+| `Jobs:MessagingPurge` : `Enabled`, `IntervalSeconds`, `BatchSize` | true, 900, 5 000 | interval 5 – 86 400, batch 1 – 100 000 | no |
+
+The whole integration suite can run in four switch modes: set `ACME_TEST_MESSAGING=memory`, `rabbit` or `unreachable` (the default is off); CI runs all three extra modes in parallel with the default job. The
+`ticketing-ops` tool is in the image under `/app/ops/`; the live updates contract frontends use is [docs/live-updates.md](docs/live-updates.md).
+
 `Tenancy:DefaultTenantId` was removed in feature 002: the organizer now comes from the credential's
 `tenant_id` claim, and a leftover value is ignored. Organizers live in the `organizers` table; add,
 rename, suspend and reactivate them with the SQL in [docs/operations/organizers.md](docs/operations/organizers.md).
@@ -309,8 +400,8 @@ Identity__Claims__Roles=roles                     # if the provider names the ro
 Cors__AllowedOrigins__0=https://portal.acme.example   # only if a browser calls the API directly
 ```
 
-Docker Compose reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` and `POSTGRES_PORT` from
-`.env`. No secret is stored in source, `appsettings*.json` or the Dockerfile. The three secret settings, where a
+Docker Compose reads `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `POSTGRES_PORT`, `REDIS_PASSWORD` and `REDIS_PORT` from
+`.env`, and with the `messaging` profile `RABBITMQ_USER`, `RABBITMQ_PASSWORD`, `RABBITMQ_PORT`, `RABBITMQ_MANAGEMENT_PORT`, `MAILPIT_SMTP_PORT` and `MAILPIT_UI_PORT`. No secret is stored in source, `appsettings*.json` or the Dockerfile. The six secret settings, where a
 deployed environment gets them and how to rotate them are in [docs/operations/secrets.md](docs/operations/secrets.md).
 
 ## Project structure
@@ -321,14 +412,15 @@ backend/
   src/
     Acme.Ticketing.Domain/          entities and their rules (events, venues, orders, check-ins, audit); no framework or database references
     Acme.Ticketing.Application/     use cases (EventService, VenueService, TicketTypeService, OrderService, OrderSettlement, CheckInService), jobs, commands, responses, abstractions
-    Acme.Ticketing.Infrastructure/  EF Core + PostgreSQL, migrations, row locks, tenancy, interceptors, time zones, seeding, payment gateways, idempotency store, job hosting and lease store
-    Acme.Ticketing.Api/             controllers, request DTOs + validators, middleware, security, observability
+    Acme.Ticketing.Infrastructure/  EF Core + PostgreSQL, migrations, row locks, tenancy, interceptors, time zones, seeding, payment gateways, idempotency store, job hosting and lease store, read cache (Redis and memory), outbox, RabbitMQ and memory transport, notification senders, live figures
+    Acme.Ticketing.Api/             controllers, request DTOs + validators, middleware, security, observability, the live updates hub, notification templates
+    Acme.Ticketing.Operations/      ticketing-ops, the operator console tool for dead events (references Application and Infrastructure only; nothing references it)
   tests/
     Acme.Ticketing.UnitTests/         domain rules and services (NSubstitute, FakeTimeProvider)
     Acme.Ticketing.IntegrationTests/  the API against PostgreSQL in Docker (Testcontainers, Respawn)
     Acme.Ticketing.ArchitectureTests/ layer dependency rules and the Program.cs composition root
 web/                                frontend apps (from feature 008)
-docs/                               architecture, integrations, ADRs, compliance report, operations/ (jobs, organizers, secrets)
+docs/                               architecture, integrations, live-updates, ADRs, compliance report, operations/ (jobs, messaging, notifications, organizers, secrets)
 .github/                            CI workflow (ci.yml) and dependabot.yml
 .githooks/                          commit-msg hook
 specs/                              Spec Kit feature specs, plans and tasks
@@ -346,6 +438,7 @@ Api ──► Application ──► Domain
 - Domain references nothing else. Application references only Domain.
 - Infrastructure implements Application's interfaces (repositories, unit of work, tenant, current user).
 - Api references Infrastructure **only** from `Program.cs`, to call `AddInfrastructure`.
+- The RabbitMQ, MailKit and AWS packages stay in Infrastructure, SignalR in Api (the one Redis exception is `LiveSetup`), and `Acme.Ticketing.Operations` depends on Application and Infrastructure only and no `src` project depends on it.
 - Venue time zones are checked against the IANA database embedded in the NodaTime package, used only by
   Infrastructure (`ITimeZoneCatalog`), because the chiseled container image has no OS time zone data.
   Updating NodaTime updates the time zone data ([ADR 0016](docs/adr/0016-reference-data-and-money.md)).

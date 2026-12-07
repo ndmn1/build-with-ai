@@ -11,6 +11,7 @@ namespace Acme.Ticketing.IntegrationTests.Persistence;
 public sealed class CheckInMigrationTests(ApiFactory factory) : IClassFixture<ApiFactory>
 {
     private const string AddBackgroundJobs = "20261204180409_AddBackgroundJobs";
+    private const string AddCheckIns = "20261204202319_AddCheckIns";
 
     [Fact]
     public async Task Upgrading_feature_005_data_keeps_every_existing_row_unchanged_and_adds_only_the_check_ins_table()
@@ -36,7 +37,7 @@ public sealed class CheckInMigrationTests(ApiFactory factory) : IClassFixture<Ap
         var columnsBefore = await ReadColumnsAsync(connectionString);
         var tablesBefore = await ReadTablesAsync(connectionString);
 
-        await PostgresFixture.MigrateAsync(connectionString);
+        await MigrateToCheckInsAsync(connectionString);
 
         (await ReadRowsAsync(connectionString)).ShouldBe(rowsBefore);
         (await ReadColumnsAsync(connectionString)).ShouldBe(columnsBefore);
@@ -86,7 +87,7 @@ public sealed class CheckInMigrationTests(ApiFactory factory) : IClassFixture<Ap
     public async Task The_down_migration_removes_the_table_the_trigger_and_the_function_and_nothing_else()
     {
         var connectionString = await CreateEmptyDatabaseAsync();
-        await PostgresFixture.MigrateAsync(connectionString);
+        await MigrateToCheckInsAsync(connectionString);
         var tablesWith = await ReadTablesAsync(connectionString);
 
         await using (var db = PostgresFixture.CreateDbContext(connectionString, Guid.Empty))
@@ -98,6 +99,13 @@ public sealed class CheckInMigrationTests(ApiFactory factory) : IClassFixture<Ap
         tablesWith.Except(tablesWithout).ShouldBe(["check_ins"]);
         tablesWithout.Except(tablesWith).ShouldBeEmpty();
         (await ScalarAsync<long>(connectionString, "SELECT count(*) FROM pg_proc WHERE proname = 'check_ins_block_change'")).ShouldBe(0);
+    }
+
+    /// <summary>The state this feature delivered: later features add their own migrations, which their own tests cover.</summary>
+    private static async Task MigrateToCheckInsAsync(string connectionString)
+    {
+        await using var db = PostgresFixture.CreateDbContext(connectionString, Guid.Empty);
+        await db.GetService<IMigrator>().MigrateAsync(AddCheckIns);
     }
 
     private async Task<string> CreateEmptyDatabaseAsync()

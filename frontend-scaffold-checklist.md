@@ -789,6 +789,8 @@ pnpm --filter organizer-portal dev
 
 ## Scheduling
 
+**Status (2026-12-07): deferred.** None of features 008–010 is started and no `WEB-` item is implemented. Reasons: this checklist is still a draft pending review; the frontend is a separate stack (Next.js) from the backend work, which is complete through feature 012; and the contracts the apps use are stable and documented (`/api/v1`, and the live-update hub in `docs/live-updates.md`). The work continues in a later session, starting with the review of this checklist; nothing in the backend is blocked by it.
+
 | Feature | Items delivered |
 |---|---|
 | 008 Frontend foundation + organizer portal | WEB-01 to WEB-11, WEB-13 (offset), WEB-14 to WEB-25, WEB-29 to WEB-38 (each for the portal) |

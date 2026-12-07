@@ -1,5 +1,6 @@
 using Acme.Ticketing.Api.Idempotency;
 using Acme.Ticketing.Api.Infrastructure;
+using Acme.Ticketing.Api.Live;
 using Acme.Ticketing.Api.Middleware;
 using Acme.Ticketing.Api.Observability;
 using Acme.Ticketing.Api.OpenApi;
@@ -32,6 +33,7 @@ public static class DependencyInjection
 
         builder.AddApiLogging();
 
+        services.AddSingleton<IRuntimeEnvironment, HostRuntimeEnvironment>();
         services.AddScoped<CorrelationContext>();
         services.AddScoped<ICorrelationContext>(sp => sp.GetRequiredService<CorrelationContext>());
         services.AddScoped<ICorrelationContextWriter>(sp => sp.GetRequiredService<CorrelationContext>());
@@ -77,6 +79,7 @@ public static class DependencyInjection
 
         services.AddApiDocs();
         services.AddApiOpenTelemetry();
+        services.AddApiLive();
 
         // Health endpoints; the checks themselves are registered by Infrastructure (OBS-04).
         services.AddOptions<HealthChecksOptions>().BindConfiguration(HealthChecksOptions.SectionName).ValidateOnStart();
@@ -178,6 +181,7 @@ public static class DependencyInjection
         app.UseMiddleware<RequestBodyLimitMiddleware>();
         app.UseRequestTimeouts();
         app.UseAuthorization();
+        app.UseApiLiveUnavailable();
 
         // After authorization, so 401, 403 and 429 never use up an Idempotency-Key (research R57).
         app.UseMiddleware<IdempotencyMiddleware>();
@@ -193,6 +197,7 @@ public static class DependencyInjection
             ResponseWriter = HealthResponseWriters.WriteAsync,
         }).AllowAnonymous().DisableRateLimiting();
         app.MapControllers();
+        app.MapApiLive();
 
         return app;
     }

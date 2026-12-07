@@ -1,0 +1,5 @@
+{{eventTitle}} was changed ({{changes}}).
+When: {{eventStarts}}
+Where: {{venue}}
+
+{{organizerName}}

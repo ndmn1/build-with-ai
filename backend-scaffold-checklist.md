@@ -878,8 +878,8 @@ LocalStack SQS in docker-compose.yml
 
 **Level:** MUST  
 **Triggered by:** B02 ≠ "None"  
-**Applies?:** Deferred (Phase 2)  
-**Notes / evidence:** Planned after Phase 1 core items are complete.
+**Applies?:** Yes  
+**Notes / evidence:** Promoted from Deferred (Phase 2) on 2026-12-05; delivered by feature 012.
 
 ---
 
@@ -920,8 +920,8 @@ Redis via AddStackExchangeRedisCache
 
 **Level:** MUST  
 **Triggered by:** B04 ≠ "None"  
-**Applies?:** Deferred (Phase 2)  
-**Notes / evidence:** Planned after Phase 1 core items are complete.
+**Applies?:** Yes  
+**Notes / evidence:** Promoted from Deferred (Phase 2) on 2026-12-05; delivered by feature 011.
 
 ---
 
@@ -960,8 +960,8 @@ Mailpit as local SMTP in docker-compose.yml
 
 **Level:** SHOULD  
 **Triggered by:** B06 ≠ "None"  
-**Applies?:** Deferred (Phase 2)  
-**Notes / evidence:** Planned after Phase 1 core items are complete.
+**Applies?:** Yes  
+**Notes / evidence:** Promoted from Deferred (Phase 2) on 2026-12-05; delivered by feature 012.
 
 ---
 
@@ -979,8 +979,8 @@ app.MapHub<NotificationsHub>("/hubs/notifications").RequireAuthorization();
 
 **Level:** MUST  
 **Triggered by:** B07 ≠ "None"  
-**Applies?:** Deferred (Phase 2)  
-**Notes / evidence:** Planned after Phase 1 core items are complete.
+**Applies?:** Yes  
+**Notes / evidence:** Promoted from Deferred (Phase 2) on 2026-12-05; delivered by feature 012.
 
 ---
 

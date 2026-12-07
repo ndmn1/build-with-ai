@@ -17,6 +17,7 @@ public sealed class RolePermissionsTests
                 Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
                 Permissions.OrdersRead, Permissions.OrdersRefund,
                 Permissions.CheckInsWrite, Permissions.CheckInsRead,
+                Permissions.NotificationsRead, Permissions.NotificationsManage,
             ],
             ignoreOrder: true);
     }
@@ -118,8 +119,11 @@ public sealed class RolePermissionsTests
                 Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
                 Permissions.OrdersBuy, Permissions.OrdersRead, Permissions.OrdersRefund,
                 Permissions.CheckInsWrite, Permissions.CheckInsRead,
+                Permissions.NotificationsRead, Permissions.NotificationsManage,
             ],
             ignoreOrder: true);
+        Permissions.NotificationsRead.ShouldBe("notifications:read");
+        Permissions.NotificationsManage.ShouldBe("notifications:manage");
         Permissions.EventsRead.ShouldBe("events:read");
         Permissions.EventsWrite.ShouldBe("events:write");
         Permissions.AuditRead.ShouldBe("audit:read");
@@ -193,5 +197,28 @@ public sealed class RolePermissionsTests
     public void Null_roles_are_refused()
     {
         Should.Throw<ArgumentNullException>(() => RolePermissions.For(null!));
+    }
+
+    /// <summary>Feature 012 (plan.md "Points for review" 1): the notification permissions belong to organizer-admin only.</summary>
+    [Theory]
+    [InlineData(Roles.OrganizerAdmin, true)]
+    [InlineData(Roles.EventManager, false)]
+    [InlineData(Roles.DoorStaff, false)]
+    [InlineData(Roles.Attendee, false)]
+    public void Only_organizer_admin_holds_the_notification_permissions(string role, bool held)
+    {
+        var permissions = RolePermissions.For([role]);
+
+        permissions.Contains(Permissions.NotificationsRead).ShouldBe(held);
+        permissions.Contains(Permissions.NotificationsManage).ShouldBe(held);
+    }
+
+    [Fact]
+    public void No_other_role_gains_or_loses_a_permission_and_admin_gains_exactly_the_two_new_ones()
+    {
+        RolePermissions.For([Roles.EventManager]).Count.ShouldBe(8);
+        RolePermissions.For([Roles.DoorStaff]).Count.ShouldBe(5);
+        RolePermissions.For([Roles.Attendee]).ShouldBe([Permissions.OrdersBuy]);
+        RolePermissions.For([Roles.OrganizerAdmin]).Count.ShouldBe(13);
     }
 }

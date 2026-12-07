@@ -4,6 +4,7 @@
     <Project Path="src/Acme.Ticketing.Application/Acme.Ticketing.Application.csproj" />
     <Project Path="src/Acme.Ticketing.Infrastructure/Acme.Ticketing.Infrastructure.csproj" />
     <Project Path="src/Acme.Ticketing.Api/Acme.Ticketing.Api.csproj" />
+    <Project Path="src/Acme.Ticketing.Operations/Acme.Ticketing.Operations.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Acme.Ticketing.UnitTests/Acme.Ticketing.UnitTests.csproj" />

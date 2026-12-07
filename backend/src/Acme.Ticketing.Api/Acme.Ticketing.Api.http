@@ -10,6 +10,8 @@
 @orderId = paste-an-order-id-from-the-place-response
 @doorToken = paste-a-door-staff-token-from-dotnet-user-jwts
 @ticketCode = paste-a-ticket-code-from-the-paid-order
+@messageId = paste-a-message-id-from-the-test-message-or-the-list
+@alertUserId = jo
 
 ### Health: liveness
 GET {{host}}/health/live
@@ -434,3 +436,62 @@ Authorization: Bearer {{doorToken}}
 ### 006 §5 Attendance: issued, checked in and not yet, in total and per ticket type
 GET {{host}}/api/v1/events/{{eventId}}/attendance
 Authorization: Bearer {{token}}
+
+### 012 §4 Notification settings: read (organizer-admin; defaults with version 0 when none are stored)
+GET {{host}}/api/v1/notification-settings
+Authorization: Bearer {{token}}
+
+### 012 §4 Notification settings: replace; send the version you last read (0 or absent when none is stored) → 200; stale version → 409
+PUT {{host}}/api/v1/notification-settings
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "enabled": true, "language": "en", "senderName": "Acme Events", "replyTo": "support@organizer.example", "smsSenderId": "ACME",
+  "attendeeConfirmations": { "email": true, "sms": false }, "version": 0 }
+
+### 012 §4 Alert preferences: list, offset page sorted by userId (addresses are masked)
+GET {{host}}/api/v1/alert-preferences?page=1&pageSize=20
+Authorization: Bearer {{token}}
+
+### 012 §4 Alert preferences: one user's preference, masked
+GET {{host}}/api/v1/alert-preferences/{{alertUserId}}
+Authorization: Bearer {{token}}
+
+### 012 §4 Alert preferences: create (201 + Location) or replace (200) a user's preference with an order-paid subscription; an omitted address is cleared
+PUT {{host}}/api/v1/alert-preferences/{{alertUserId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "email": "jo@organizer.example", "phone": "+84901234567", "version": 0,
+  "subscriptions": [
+    { "kind": "order-paid", "channel": "email" },
+    { "kind": "order-refunded", "channel": "sms" },
+    { "kind": "event-changed", "channel": "email", "changeKinds": ["price", "capacity"] },
+    { "kind": "sold-out", "channel": "email" } ] }
+
+### 012 §4 Alert preferences: delete → 204, then 404
+DELETE {{host}}/api/v1/alert-preferences/{{alertUserId}}
+Authorization: Bearer {{token}}
+
+### 012 §4 Notification messages: queue a test message → 202 + Location, status queued (422 notifications-off while notifications are off; 429 over TestMessagesPerMinute)
+POST {{host}}/api/v1/notification-messages
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{ "channel": "email", "to": "ops@organizer.example" }
+
+### 012 §4 Notification messages: list with filters status, channel, kind, createdFrom, createdTo; sort createdAt (default newest first) or status
+GET {{host}}/api/v1/notification-messages?status=failed&channel=email&sort=-createdAt&pageSize=20
+Authorization: Bearer {{token}}
+
+### 012 §4 Notification messages: one message (recipient masked)
+GET {{host}}/api/v1/notification-messages/{{messageId}}
+Authorization: Bearer {{token}}
+
+### 012 §4 Notification messages: retry a failed message → 202 queued with attempts 0; any other status → 409 notification-not-retryable
+POST {{host}}/api/v1/notification-messages/{{messageId}}/retries
+Authorization: Bearer {{token}}
+
+### 012 Live updates hub (not an HTTP call): connect a SignalR client to {{host}}/api/v1/live with Authorization: Bearer {{token}}. The hub has no methods to call:
+### the server sends connected, availability, orders, check-ins, event-changes and resync (specs/012-messaging-notifications-realtime/contracts/live-hub.md).
+### Needs Live:Enabled=true (otherwise 503 live-updates-unavailable) and Messaging:Enabled=true.

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Acme.Ticketing.Domain.Audit;
 using Acme.Ticketing.Domain.Common;
+using Acme.Ticketing.Domain.DomainEvents;
 
 namespace Acme.Ticketing.Domain.CheckIns;
 
@@ -11,7 +12,7 @@ namespace Acme.Ticketing.Domain.CheckIns;
 /// member are copied at check-in time, so later changes don't rewrite history. Tenant, audit, version and actor fields are
 /// written by persistence only.
 /// </summary>
-public sealed class CheckIn : Entity, ITenantOwned, IRecordsAuditEvents
+public sealed class CheckIn : Entity, ITenantOwned, IRecordsAuditEvents, IRaisesDomainEvents
 {
     public const string ItemType = "check-in";
 
@@ -28,6 +29,7 @@ public sealed class CheckIn : Entity, ITenantOwned, IRecordsAuditEvents
     public const string GateTooLongMessage = "Gate must be at most 100 characters.";
 
     private readonly List<PendingAuditEntry> _pendingAuditEntries = [];
+    private readonly List<DomainEvent> _pendingDomainEvents = [];
 
     private CheckIn()
     {
@@ -60,6 +62,10 @@ public sealed class CheckIn : Entity, ITenantOwned, IRecordsAuditEvents
     IReadOnlyList<PendingAuditEntry> IRecordsAuditEvents.PendingAuditEntries => _pendingAuditEntries.AsReadOnly();
 
     void IRecordsAuditEvents.ClearPendingAuditEntries() => _pendingAuditEntries.Clear();
+
+    IReadOnlyList<DomainEvent> IRaisesDomainEvents.PendingDomainEvents => _pendingDomainEvents.AsReadOnly();
+
+    void IRaisesDomainEvents.ClearPendingDomainEvents() => _pendingDomainEvents.Clear();
 
     /// <summary>
     /// Records the admission of <paramref name="ticketId"/> to <paramref name="eventId"/> at <paramref name="at"/>. The
@@ -132,6 +138,7 @@ public sealed class CheckIn : Entity, ITenantOwned, IRecordsAuditEvents
         }
 
         checkIn._pendingAuditEntries.Add(new PendingAuditEntry(AdmittedAction, changes, BySystem: false));
+        checkIn._pendingDomainEvents.Add(new CheckInAdmitted(checkIn.CheckedInAt, eventId, ticketId, ticketTypeId));
         return checkIn;
     }
 

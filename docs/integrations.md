@@ -1,7 +1,7 @@
 # Integrations
 
 For a developer who has to add a cloud or infrastructure integration (a queue, a cache, object storage,
-notifications, real-time updates). It shows where each one plugs in, what it replaces and what stays
+notifications, real-time updates; all but object storage are built). It shows where each one plugs in, what it replaces and what stays
 untouched. It is the evidence for checklist item `INT-08`; the recorded package check is in the
 [compliance report](compliance-report.md#evidence-runs-feature-007).
 
@@ -36,32 +36,42 @@ typed options validated at startup, with the secret kept out of source ([secrets
 and tests need no account; (6) add a readiness check and cap every call with a timeout; (7) test the
 real implementation against a fake server.
 
-## The five deferred integrations
+## The integrations: built and deferred
 
-All five are Phase 2 items and none is built. Names marked *to add (proposal)* do not exist in code; they
-are suggestions that the feature adding the integration may change. Decisions are in
+Queue, cache, notifications and real-time are **built** (features 011 and 012); object storage (`INT-05`) is Phase 2 and not built. Service-to-service auth (`SEC-03`) is the other deferred item. Decisions are in
 [configuration.md](../configuration.md) (`B02`, `B04`–`B07`; `B08` is "AWS-compatible, behind interfaces").
 
 | Integration (checklist item) | Interface | Provider folder | Development emulator | Tenant rule |
 |---|---|---|---|---|
-| Queue (`INT-02`), RabbitMQ; SQS / SNS can replace it | Message publisher: *to add (proposal)* in `Application/Abstractions`. Jobs already read their work through `IJobWorkSource` | `Infrastructure/Messaging/` *(proposal)* | RabbitMQ container in Compose | A message carries the tenant and the correlation ID; a consumer sets the tenant scope per message |
-| Cache (`INT-04`), memory + Redis | Existing reads: `IOrganizerDirectory`, `IVenueRepository` and `ITicketTypeRepository` reads, `IOrderRepository.GetTicketCountsAsync`, `IIdempotencyStore`, `IJobLeaseStore`; added as decorators | `Infrastructure/Caching/` *(proposal)* | Redis container in Compose | Every key starts with the tenant ID |
+| Queue (`INT-02`), RabbitMQ + Memory (**built**, feature 012) | `IMessagePublisher`, `IMessageSubscriber`, `IDomainEventConsumer`, `IOutboxStore` in `Application/Messaging` | `Infrastructure/Messaging/` | RabbitMQ container in Compose (profile `messaging`), or the in-process `Memory` provider | A message carries the tenant and the correlation ID; the consumer runner confirms the tenant against the stored outbox row and sets the tenant scope per message |
+| Cache (`INT-04`), memory + Redis (**built**, feature 011) | `IReadCache` in `Application/Caching`; the venue, event and ticket type services are decorated (`CachedVenueService`, `CachedEventService`, `CachedTicketTypeService`) | `Infrastructure/Caching/` | Redis container in Compose | Every key starts with the tenant ID |
 | Object storage (`INT-05`), S3-compatible | File storage: *to add (proposal)* | `Infrastructure/Storage/` *(proposal)* | MinIO container in Compose | Every path starts with the tenant ID |
-| Notifications (`INT-06`), email + SMS | Notification sender: *to add (proposal)*; the architecture notes name `IOrderNotifier` for orders | `Infrastructure/Notifications/` *(proposal)* | Fake providers that capture messages (no cloud account) | Recipient data is masked in logs (`Logging:Masking`); a send is tenant-scoped |
-| Real-time (`INT-07`), SignalR | Real-time notifier: *to add (proposal)* | `Infrastructure/Realtime/` *(proposal)* | In-process hub | Groups are tenant-scoped |
+| Notifications (`INT-06`), email + SMS (**built**, feature 012) | `INotificationSender` per channel, the planner and dispatcher ports in `Application/Notifications` | `Infrastructure/Notifications/` | Mailpit container for email; `Recording` providers; SNS tested against a fake client | Rows are tenant-owned; recipients are references and masked values; a send runs in the organizer's scope |
+| Real-time (`INT-07`), SignalR + Redis backplane (**built**, feature 012) | `ILiveSender`, `ILiveFigures` in `Application/Live`; the hub itself is in `Api/Live` | `Infrastructure/Live/` and `Api/Live/` | In-process hub (`Live:Backplane:Provider=None`); Redis for more than one copy | Groups are `t:<tenant>:<kind>`, built only by `LiveKinds` |
 
 ### Queue (`INT-02`)
 
-Order expiry, payment settlement and the idempotency purge run in-process behind `IJobWorkSource`,
-`IJobLeaseStore` and `IOrderSettlement` ([ADR 0020](adr/0020-in-process-jobs-with-database-lease.md)).
-A queue adds a publisher; a job can then publish one message per order instead of returning IDs, with
-the job body unchanged. Per-message tenant scope uses the same `ITenantScopeFactory` the jobs use.
+Built in feature 012 ([ADR 0026](adr/0026-domain-events-through-an-entity-raised-outbox.md), [ADR 0029](adr/0029-an-operations-tool-for-dead-events.md)). Entities raise domain events, a save
+interceptor writes them to `outbox_messages` in the same transaction, and a relay publishes them through `IMessagePublisher`; consumers implement `IDomainEventConsumer` and are wrapped by the one `ConsumerRunner`
+(tenant check, `consumed_messages` idempotency, retry and dead events). To add a consumer: implement `IDomainEventConsumer` (a name and the event types it handles) and register it as scoped in Application's `DependencyInjection`; the hosting service starts a subscription for every registered consumer. To replace RabbitMQ
+with SQS and SNS: implement the two transport interfaces; Application, Domain and the consumers do not change. `RabbitMQ.Client` is referenced only from Infrastructure
+(`Broker_mail_and_cloud_sdk_packages_are_referenced_only_from_infrastructure`). Order expiry, payment settlement and the idempotency purge still run in-process behind `IJobWorkSource`,
+`IJobLeaseStore` and `IOrderSettlement` ([ADR 0020](adr/0020-in-process-jobs-with-database-lease.md)). Operations: [operations/messaging.md](operations/messaging.md).
 
 ### Cache (`INT-04`)
 
-Decorate the reads named in the table; keep the lock and change paths reading the database. Keys are
-`<tenantId>:<what>:<id>` and every write invalidates its keys. The rate limiter's partition key is the
-seam for a shared limiter. Redis may also back `IIdempotencyStore` and `IJobLeaseStore`.
+Built in feature 011 as the second worked pattern after the payment gateway
+([ADR 0024](adr/0024-read-cache-as-service-decorators-with-scope-tokens.md),
+[ADR 0025](adr/0025-failure-and-recovery-of-the-read-cache.md)). The decorators sit over the **application
+services**, not the repositories, so the cached answer is the response the API sends. Keys are
+`{tenantId}:{module}:{entity}:{id}`; a write replaces the token of the scopes it affects and a read stores its
+answer only if the token it read under is still current. The cache is off by default (`Cache:Enabled`); with it
+off no cache code runs. The lock and change paths read the database. `StackExchange.Redis` is referenced only
+from Infrastructure (`StackExchange_Redis_is_referenced_only_from_infrastructure`).
+
+Still open seams: the rate limiter's partition key for a shared limiter, and Redis behind `IIdempotencyStore`
+and `IJobLeaseStore`; a first-level in-process cache could be added behind the same port together with a
+pushed invalidation, which the events of feature 012 now make possible (a consumer could replace the scope token).
 
 ### Object storage (`INT-05`)
 
@@ -70,14 +80,15 @@ fields; the store hides bucket names and the vendor SDK.
 
 ### Notifications (`INT-06`)
 
-Called after a commit, from one place per event: order paid or refunded in `OrderService` and a check-in in
-`CheckInService` (the single spot after the commit). Failures must not roll back the business change; a
-queue (above) is the natural way to retry.
+Built in feature 012 ([ADR 0027](adr/0027-notifications-plan-then-dispatch-with-an-outage-safe-retry-rule.md)). Nothing is called from the request path: the `notifications` consumer plans rows from the events, and a
+dispatcher sends them through `INotificationSender` (one per channel: `Smtp` with MailKit, `Sns` with the AWS SDK, and a `Recording` sender for each), under a timeout and a per-channel circuit breaker.
+A third channel is a new sender plus templates. MailKit and the AWS SDK are referenced only from Infrastructure. SNS is verified against a fake client in this release, not against AWS.
+Operations: [operations/notifications.md](operations/notifications.md).
 
 ### Real-time (`INT-07`)
 
-Live availability and check-in counters. The attendance summary is one read-only query, so a hub can push
-the same values; groups are named by tenant and event.
+Built in feature 012 ([ADR 0028](adr/0028-live-updates-signalr-groups-by-update-kind-and-a-redis-backplane.md)). The `live-updates` consumer reads current figures and sends them through `ILiveSender`; the SignalR hub and the Redis
+backplane live in Api (`Api/Live`), and `StackExchange.Redis` is touched there only by `LiveSetup` (a narrow, tested exception). The client contract is [live-updates.md](live-updates.md).
 
 ## What stays unchanged
 
@@ -86,11 +97,11 @@ For each integration, adding a provider changes only Infrastructure (the provide
 
 | Integration | Unchanged |
 |---|---|
-| Queue | Domain; the three job bodies in `Application/Jobs`; controllers |
-| Cache | Domain; `EventService`, `VenueService`, `TicketTypeService`, `OrderService` (they see the same interfaces); controllers |
+| Queue | The three job bodies in `Application/Jobs`; controllers; the services (events are raised by entities and written by an interceptor, so no service gained a line) |
+| Cache | Domain; `EventService`, `VenueService`, `TicketTypeService`, `OrderService` (the decorators wrap them behind the same interfaces); controllers |
 | Object storage | Domain entities' existing fields; existing use cases; controllers |
-| Notifications | Domain; existing use case results (the call is added, no behaviour changes); controllers |
-| Real-time | Domain; existing use cases; controllers (the hub is a new endpoint) |
+| Notifications | Existing use case results and the request path (nothing is called from it); the new endpoints are additive |
+| Real-time | Existing use cases and controllers (the hub is a new endpoint) |
 
 ## Checks that keep the rule true
 
@@ -99,6 +110,11 @@ For each integration, adding a provider changes only Infrastructure (the provide
   ASP.NET Core or Npgsql.
 - `Polly_and_http_resilience_are_referenced_only_from_infrastructure`, `Npgsql_is_referenced_only_from_infrastructure`
   and `NodaTime_is_referenced_only_from_infrastructure` keep those libraries in Infrastructure.
+- `Broker_mail_and_cloud_sdk_packages_are_referenced_only_from_infrastructure` keeps `RabbitMQ.Client`, `MailKit` and `AWSSDK.*` in Infrastructure;
+  `SignalR_hubs_and_the_signalr_redis_package_are_referenced_only_from_api` keeps SignalR in Api; `StackExchange_Redis_is_referenced_only_from_infrastructure`
+  allows one explicit exception, `Api.Live.LiveSetup` (the SignalR Redis backplane needs a client configuration object);
+  `Operations_depends_on_application_and_infrastructure_only_and_nothing_in_src_depends_on_it` pins `ticketing-ops`; `LiveGroupNameTests` pin group names to `LiveKinds`;
+  `CommittedSecretsTests` checks that no committed settings file holds a secret.
 - A recorded `dotnet list package` of Domain and Application, and a read of `Directory.Packages.props`,
   show no cloud, queue, cache or storage library (the report's evidence table).
 
@@ -106,6 +122,4 @@ All are in [ArchitectureTests](../backend/tests/Acme.Ticketing.ArchitectureTests
 
 ## What is not yet guarded
 
-No test names cloud libraries. If someone adds an AWS SDK, RabbitMQ or Redis client package to
-Application, `Application_depends_only_on_domain` does not fail. The follow-up, listed in the report, is
-an architecture test that follows the Polly test and is added with the first Phase 2 adapter.
+No test names a cloud library outside the ones above; an architecture test that follows them is added with each remaining adapter (object storage will need one for the S3 client).

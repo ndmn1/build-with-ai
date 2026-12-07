@@ -1,0 +1,1 @@
+{{organizerName}}: order {{orderReference}} refunded for {{eventTitle}}.
