@@ -18,7 +18,7 @@ cd backend && dotnet run --project src/Acme.Ticketing.Api
 
 Expected: startup log says nothing about messaging, notifications or live updates being on; `/health/ready` lists only the
 database (and the cache if on); a purchase works as in feature 004; `GET /api/v1/notification-settings` returns the defaults
-with `enabled: false`; a SignalR connection to `/api/v1/live` returns 503 with problem type `live-updates-unavailable`.
+with `enabled: false` for an organizer without saved settings (the sample organizer's seeded settings show `enabled: true`); a SignalR connection to `/api/v1/live` returns 503 with problem type `live-updates-unavailable`.
 
 ## 2. Turn all three on, locally (FR-1233)
 
@@ -49,7 +49,7 @@ them first):
 2. `PUT /api/v1/alert-preferences/{userId}` with an `order-paid` subscription on `email` and an address.
 3. `POST /api/v1/notification-messages` with `{ "channel": "email", "to": "me@example.test" }` → 202; open Mailpit: one test
    message arrives within a few seconds; `GET /api/v1/notification-messages` shows it `sent`.
-4. Read the same with a token of another organizer: every call is 404; with the `event-manager` token: 403; without a token: 401.
+4. Read the same with a token of another organizer: its own settings and messages only, never the sample organizer's (`GET /api/v1/alert-preferences/{userId}` of another organizer's user is 404); with the `event-manager` token: 403; without a token: 401.
 
 ## 4. A purchase to a confirmation, an alert and a live update (Stories 1, 2, 3)
 
@@ -80,7 +80,7 @@ them first):
 
 ## 6. Two copies (SC-1206)
 
-Set `Live__Backplane__Provider=Redis` and its connection string (same Redis as the cache, separate setting), start two copies
+Set `Live__Backplane__Provider=Redis` and its connection string (same Redis as the cache, separate setting; on a machine where `localhost` resolves to IPv6 first, use `127.0.0.1:<port>`, because a Compose Redis listens on IPv4 only), start two copies
 on ports 5000 and 5001. Subscribe on 5001, pay on 5000: the update arrives on 5001 within 3 seconds; the confirmation is sent
 once.
 
