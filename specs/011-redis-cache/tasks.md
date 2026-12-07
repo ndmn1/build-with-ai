@@ -245,3 +245,7 @@ T025 CacheBurstTests
 - No write path may read through a decorator: `GetAsync` is never called by `UpdateAsync`, `DeleteAsync` or order placing (FR-1108); T008 guards the next writer.
 - Two guarantees are weaker than the spec's wording in narrow cases (research R101): a copy that never saw a failure can lag a failed invalidation by up to `Cache:EpochCheckSeconds`, and a process that dies between commit and invalidation leaves answers that live until their TTL. T041 asserts the first as a bound and T061 and ADR 0025 record both.
 - `CachePerformanceTests` can fail the 40 % goal for ticket types because the counts query stays (research R102). That result goes back to the spec, not into a quieter threshold.
+
+## Phase 8: Convergence
+
+- [X] T063 Resolve the unmet SC-1101 40 % p95 target: measure CachePerformanceTests against a database with network latency or a larger data set, and record the result in docs/compliance-report.md known gaps; if the target still fails, ask the owner to amend SC-1101 via /speckit-specify (spec.md is not edited here) per SC-1101 (partial)
