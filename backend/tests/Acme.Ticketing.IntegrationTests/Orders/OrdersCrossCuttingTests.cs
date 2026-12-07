@@ -286,8 +286,8 @@ public sealed class OrdersCrossCuttingTests(ApiFactory factory) : OrderTestBase(
         records.Select(r => r.Action).ShouldBe(["order.placed", "order.paid", "order.refunded"], ignoreOrder: true);
         records.ShouldAllBe(r => r.ItemType == "order");
         var everything = string.Join(' ', records.Select(r => string.Join(' ', r.Changes.Select(c => c.NewValue + c.OldValue))));
-        // Guids are hex, so one can spell "ada" by chance; the names are looked for outside the identifiers.
-        System.Text.RegularExpressions.Regex.Replace(everything, "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", string.Empty).ShouldNotContain("Ada");
+        // Guids and sandbox charge ids are hex, so one can spell "ada" by chance; the names are looked for outside the identifiers.
+        System.Text.RegularExpressions.Regex.Replace(everything, "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|ch_sbx_[0-9a-fA-F]+", string.Empty).ShouldNotContain("Ada");
         everything.ShouldNotContain("example.com");
         everything.ShouldNotContain("tok_");
         var list = await ReadJsonAsync(await Client.GetAsync($"/api/v1/audit-records?itemType=order&itemId={orderId}"));
