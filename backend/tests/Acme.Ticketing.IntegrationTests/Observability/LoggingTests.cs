@@ -105,6 +105,7 @@ public sealed class LoggingTests : IAsyncLifetime
         Console.Out.Flush();
         _lines = [.. _console.ToString()
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(line => line.StartsWith('{'))
             .Select(line => JsonNode.Parse(line)!)];
     }
 
