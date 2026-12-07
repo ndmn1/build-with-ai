@@ -1,0 +1,3 @@
+The ticket type {{ticketTypeName}} is sold out for {{eventTitle}}.
+
+{{organizerName}}

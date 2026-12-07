@@ -33,11 +33,7 @@ public sealed class TracingTests
         while ((server is null || database is null) && deadline.Elapsed < TimeSpan.FromSeconds(5))
         {
             await Task.Delay(50);
-            Activity[] snapshot;
-            lock (exported)
-            {
-                snapshot = [.. exported];
-            }
+            var snapshot = Snapshot(exported);
 
             server = snapshot.FirstOrDefault(a => a.Kind == ActivityKind.Server && a.GetTagItem("url.path")?.ToString() == $"/api/v1/events/{id}");
             database = server is null ? null : snapshot.FirstOrDefault(a => a.Source.Name == "Npgsql" && a.ParentSpanId == server.SpanId);
@@ -45,9 +41,8 @@ public sealed class TracingTests
 
         string Describe()
         {
-            lock (exported)
             {
-                return string.Join(Environment.NewLine, exported.Select(a => $"{a.Source.Name} | {a.DisplayName} | {a.Kind} | span {a.SpanId} parent {a.ParentSpanId} | {a.GetTagItem("url.path")}"));
+                return string.Join(Environment.NewLine, Snapshot(exported).Select(a => $"{a.Source.Name} | {a.DisplayName} | {a.Kind} | span {a.SpanId} parent {a.ParentSpanId} | {a.GetTagItem("url.path")}"));
             }
         }
 
@@ -55,6 +50,22 @@ public sealed class TracingTests
         database.ShouldNotBeNull("no Npgsql span was exported as a child of the server span: " + Describe());
         database.TraceId.ShouldBe(server.TraceId);
         database.Kind.ShouldBe(ActivityKind.Client);
+    }
+
+    // The exporter adds to the list from other threads without our lock, so a copy is retried when it races an add.
+    private static Activity[] Snapshot(List<Activity> exported)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return [.. exported];
+            }
+            catch (Exception exception) when (exception is InvalidOperationException or ArgumentException && attempt < 20)
+            {
+                Thread.Sleep(1);
+            }
+        }
     }
 
     [Fact]
@@ -78,6 +89,22 @@ public sealed class TracingTests
         ExporterTypeNames(factory).ShouldContain(name => name.Contains("OtlpTraceExporter", StringComparison.Ordinal));
     }
 
+    // A collection inside the provider can change while it is walked (a background thread adds to it), so it is copied, retrying on a race.
+    private static object[] CopyOf(System.Collections.IEnumerable items)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                return [.. items.Cast<object>()];
+            }
+            catch (InvalidOperationException) when (attempt < 20)
+            {
+                Thread.Sleep(1);
+            }
+        }
+    }
+
     /// <summary>Type names reachable from the tracer provider's fields (its processor and exporter chain).</summary>
     private static HashSet<string> ExporterTypeNames(ApiFactory factory)
     {
@@ -97,7 +124,7 @@ public sealed class TracingTests
             names.Add(value.GetType().FullName ?? value.GetType().Name);
             if (value is System.Collections.IEnumerable items and not System.Collections.IDictionary)
             {
-                foreach (var item in items)
+                foreach (var item in CopyOf(items))
                 {
                     Walk(item, depth + 1);
                 }

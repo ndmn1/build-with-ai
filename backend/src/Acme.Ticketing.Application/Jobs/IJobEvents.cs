@@ -19,4 +19,6 @@ public interface IJobEvents
     void LeaseLost(string job);
 
     void IdempotencyPurged(int deleted, int staleFailures);
+
+    void MessagingPurged(MessagingPurgeCounts counts);
 }

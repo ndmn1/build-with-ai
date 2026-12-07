@@ -54,7 +54,8 @@ public sealed class OrderPlaceTests
             ("ticketCount", null, "3"),
             ("eventId", null, order.EventId.ToString()),
         ]);
-        entry.Changes.ShouldNotContain(c => c.NewValue != null && (c.NewValue.Contains("Ada", StringComparison.OrdinalIgnoreCase) || c.NewValue.Contains('@')));
+        // the event id is a random Guid whose hex digits can spell "ada", so it is not a buyer value
+        entry.Changes.ShouldNotContain(c => c.Field != "eventId" && c.NewValue != null && (c.NewValue.Contains("Ada", StringComparison.OrdinalIgnoreCase) || c.NewValue.Contains('@')));
     }
 
     [Fact]

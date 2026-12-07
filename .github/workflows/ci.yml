@@ -1,5 +1,5 @@
 # CI pipeline (CB-06, SEC-08, TST-02, DEL-02; FR-051, FR-052).
-# build-test, cache-tests and security run in parallel; the image is built only when all pass.
+# build-test, cache-tests, messaging-tests and security run in parallel; the image is built only when all pass.
 # The backend lives in backend/; the frontend jobs for web/ are added by feature 008.
 name: ci
 
@@ -134,6 +134,40 @@ jobs:
           dotnet test tests/Acme.Ticketing.IntegrationTests --configuration "$CONFIGURATION" --no-build
           --filter "Category!=Performance"
 
+  # Feature 012 (research R138): the whole integration suite again with events, notifications and live updates on in the in-process
+  # Memory transport (memory), on a real RabbitMQ container with Mailpit and a Redis backplane (rabbit), and on but with every provider
+  # unreachable (unreachable), to show that no answer differs from the default (messaging off). Testcontainers starts the containers, as in cache-tests.
+  messaging-tests:
+    name: messaging-tests (${{ matrix.mode }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [memory, rabbit, unreachable]
+    env:
+      ACME_TEST_MESSAGING: ${{ matrix.mode }}
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: backend/global.json
+
+      - name: Restore packages (locked)
+        run: dotnet restore Acme.Ticketing.slnx --locked-mode
+
+      - name: Build
+        run: dotnet build Acme.Ticketing.slnx --configuration "$CONFIGURATION" --no-restore
+
+      - name: Integration tests with messaging ${{ matrix.mode }}
+        run: >
+          dotnet test tests/Acme.Ticketing.IntegrationTests --configuration "$CONFIGURATION" --no-build
+          --filter "Category!=Performance"
+
   security:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -167,8 +201,24 @@ jobs:
           zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
           git /repo --redact --verbose --exit-code 1
 
+      # SEC-08, SEC-04 (feature 012): the three messaging secrets never carry a value in a committed file. The history scan above finds secrets by
+      # content; this step finds them by name, in settings files and in the compose and CI files.
+      - name: Check that the messaging secrets are absent from committed files
+        working-directory: .
+        run: |
+          fail=0
+          for file in $(git ls-files 'backend/src/**/appsettings*.json'); do
+            count=$(jq '[.Messaging.RabbitMq.ConnectionString, .Notifications.Email.Smtp.Password, .Live.Backplane.ConnectionString] | map(select(. != null and . != "")) | length' "$file")
+            if [ "$count" -ne 0 ]; then echo "::error file=$file::a messaging secret setting has a value"; fail=1; fi
+          done
+          pattern='(Messaging__RabbitMq__ConnectionString|Notifications__Email__Smtp__Password|Live__Backplane__ConnectionString)"?[[:space:]]*[:=][[:space:]]*["'"'"']?[^[:space:]"'"'"'#]'
+          if git ls-files | grep -v -E '^(specs/|docs/|backend/tests/)|\.md$|^\.github/workflows/ci\.yml$' | xargs grep -n -E "$pattern"; then
+            echo "::error::a messaging secret setting has a value in a committed file"; fail=1
+          fi
+          exit $fail
+
   image:
-    needs: [build-test, cache-tests, security]
+    needs: [build-test, cache-tests, messaging-tests, security]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -188,3 +238,13 @@ jobs:
           if [ -z "$user" ] || [ "$user" = "root" ] || [ "$user" = "0" ] || [ "${user%%:*}" = "0" ]; then
             echo "::error::The image must run as a non-root user"; exit 1
           fi
+
+      # Feature 012: the operations tool and the notification templates travel with the image (the chiseled image has no shell, so look in an export).
+      - name: Image carries the operations tool and the templates
+        run: |
+          container=$(docker create acme-ticketing-api:${{ github.sha }})
+          docker export "$container" | tar -t > files.txt
+          docker rm "$container" > /dev/null
+          for path in app/ops/ticketing-ops app/ops/ticketing-ops.dll app/templates/en/order-paid.email.txt app/templates/en/test.sms.txt; do
+            grep -qx "$path" files.txt || { echo "::error::$path is missing from the image"; exit 1; }
+          done

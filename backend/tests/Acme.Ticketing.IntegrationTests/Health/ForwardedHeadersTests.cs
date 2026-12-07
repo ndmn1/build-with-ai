@@ -23,7 +23,7 @@ public sealed class ForwardedHeadersTests(ApiFactory factory) : IntegrationTestB
         var response = await client.SendAsync(request);
 
         response.Content.Headers.ContentType!.MediaType.ShouldBe("text/plain");
-        (await response.Content.ReadAsStringAsync()).ShouldBe("Healthy");
+        (await response.Content.ReadAsStringAsync()).ShouldBe(MessagingTestMode.ExpectedReadiness);
     }
 
     [Fact]

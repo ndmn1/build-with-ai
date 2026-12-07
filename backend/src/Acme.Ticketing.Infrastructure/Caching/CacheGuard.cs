@@ -1,4 +1,5 @@
 using Acme.Ticketing.Application.Caching;
+using Acme.Ticketing.Infrastructure.Resilience;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 

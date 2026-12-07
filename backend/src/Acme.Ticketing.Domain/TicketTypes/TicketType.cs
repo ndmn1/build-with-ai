@@ -1,4 +1,5 @@
 using Acme.Ticketing.Domain.Common;
+using Acme.Ticketing.Domain.DomainEvents;
 using Acme.Ticketing.Domain.Reference;
 
 namespace Acme.Ticketing.Domain.TicketTypes;
@@ -10,7 +11,7 @@ namespace Acme.Ticketing.Domain.TicketTypes;
 /// Hard deleted. Tenant, audit and version fields are written by persistence only; every create, update and
 /// delete is audited (<see cref="IAuditable"/>).
 /// </summary>
-public sealed class TicketType : Entity, ITenantOwned, IAuditable
+public sealed class TicketType : Entity, ITenantOwned, IAuditable, IRaisesDomainEvents
 {
     public const string ItemType = "ticket-type";
 
@@ -33,6 +34,8 @@ public sealed class TicketType : Entity, ITenantOwned, IAuditable
     public const string QuantityMessage = "Quantity must be between 1 and 1000000.";
 
     public const string SalesPeriodMessage = "Sales end must be after sales start.";
+
+    private readonly List<DomainEvent> _pendingDomainEvents = [];
 
     private TicketType()
     {
@@ -59,6 +62,10 @@ public sealed class TicketType : Entity, ITenantOwned, IAuditable
     public DateTimeOffset? SalesEndsAt { get; private set; }
 
     string IAuditable.AuditItemType => ItemType;
+
+    IReadOnlyList<DomainEvent> IRaisesDomainEvents.PendingDomainEvents => _pendingDomainEvents.AsReadOnly();
+
+    void IRaisesDomainEvents.ClearPendingDomainEvents() => _pendingDomainEvents.Clear();
 
     /// <summary>The price-decimals message for <paramref name="currency"/>, shared with the request validator.</summary>
     public static string PriceDecimalsMessage(string currency)
@@ -143,6 +150,31 @@ public sealed class TicketType : Entity, ITenantOwned, IAuditable
         var created = new TicketType { EventId = eventId };
         created.Apply(values);
         return created;
+    }
+
+    /// <summary>
+    /// Replaces every editable field with already validated values and, when the price or the quantity changed, raises one
+    /// <c>event.changed</c> naming those kinds (research R113). Nothing is raised when neither changed.
+    /// </summary>
+    internal void ApplyChange(TicketTypeValues values, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        List<string> kinds = [];
+        if (Price != values.Price)
+        {
+            kinds.Add(EventChangeKind.Price);
+        }
+
+        if (Quantity != values.Quantity)
+        {
+            kinds.Add(EventChangeKind.Capacity);
+        }
+
+        Apply(values);
+        if (kinds.Count > 0)
+        {
+            _pendingDomainEvents.Add(new EventChanged(UtcMicroseconds(now), EventId, kinds));
+        }
     }
 
     /// <summary>Replaces every editable field with already validated values.</summary>

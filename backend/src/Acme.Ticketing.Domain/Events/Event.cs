@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using Acme.Ticketing.Domain.Common;
+using Acme.Ticketing.Domain.DomainEvents;
 using Acme.Ticketing.Domain.TicketTypes;
 using Acme.Ticketing.Domain.Venues;
 
@@ -14,7 +15,7 @@ namespace Acme.Ticketing.Domain.Events;
 /// version and stamps untouched (FR-213).
 /// </summary>
 [SuppressMessage("Naming", "CA1716:Identifiers should not match keywords", Justification = "Event is the domain term (data-model.md); the code base is C# only.")]
-public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
+public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable, IRaisesDomainEvents
 {
     public const string ItemType = "event";
 
@@ -34,6 +35,7 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
     public const string SoldDeleteMessage = "Tickets of this type have been sold; it can't be deleted.";
 
     private readonly List<TicketType> _ticketTypes = [];
+    private readonly List<DomainEvent> _pendingDomainEvents = [];
 
     private Event()
     {
@@ -68,6 +70,10 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
     public string? DeletedBy { get; private set; }
 
     string IAuditable.AuditItemType => ItemType;
+
+    IReadOnlyList<DomainEvent> IRaisesDomainEvents.PendingDomainEvents => _pendingDomainEvents.AsReadOnly();
+
+    void IRaisesDomainEvents.ClearPendingDomainEvents() => _pendingDomainEvents.Clear();
 
     /// <summary>
     /// Creates an event, at <paramref name="venue"/> when one is given. The start may not be before
@@ -127,7 +133,27 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
             }
         }
 
+        List<string> kinds = [];
+        if (!string.Equals(Title, values.Title, StringComparison.Ordinal))
+        {
+            kinds.Add(EventChangeKind.Title);
+        }
+
+        if (StartsAt != values.StartsAt || EndsAt != values.EndsAt)
+        {
+            kinds.Add(EventChangeKind.Dates);
+        }
+
+        if (VenueId != venue?.Id)
+        {
+            kinds.Add(EventChangeKind.Venue);
+        }
+
         Apply(values, venue);
+        if (kinds.Count > 0)
+        {
+            _pendingDomainEvents.Add(new EventChanged(UtcMicroseconds(now), Id, EventChangeKind.Order(kinds)));
+        }
     }
 
     /// <summary>
@@ -199,7 +225,7 @@ public sealed class Event : Entity, ITenantOwned, ISoftDeletable, IAuditable
 
         CheckEventRules(values, editing: existing);
 
-        existing.Apply(values);
+        existing.ApplyChange(values, now);
         return existing;
     }
 

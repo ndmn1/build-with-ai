@@ -1,0 +1,1 @@
+{{organizerName}}: {{eventTitle}} changed ({{changes}}).

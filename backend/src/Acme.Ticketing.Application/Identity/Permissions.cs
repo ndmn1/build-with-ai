@@ -41,6 +41,12 @@ public static class Permissions
     /// </summary>
     public const string CheckInsLookup = "check-ins:lookup";
 
+    /// <summary>See the organizer's notification settings, alert preferences and message log (feature 012).</summary>
+    public const string NotificationsRead = "notifications:read";
+
+    /// <summary>Change the notification settings and alert preferences, queue test messages and retry failed ones (feature 012).</summary>
+    public const string NotificationsManage = "notifications:manage";
+
     public static IReadOnlyList<string> All { get; } =
-        [EventsRead, EventsWrite, AuditRead, VenuesRead, VenuesWrite, TicketTypesRead, TicketTypesWrite, OrdersBuy, OrdersRead, OrdersRefund, CheckInsWrite, CheckInsRead];
+        [EventsRead, EventsWrite, AuditRead, VenuesRead, VenuesWrite, TicketTypesRead, TicketTypesWrite, OrdersBuy, OrdersRead, OrdersRefund, CheckInsWrite, CheckInsRead, NotificationsRead, NotificationsManage];
 }

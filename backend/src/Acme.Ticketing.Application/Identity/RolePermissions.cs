@@ -16,6 +16,7 @@ public static class RolePermissions
             Permissions.VenuesRead, Permissions.VenuesWrite, Permissions.TicketTypesRead, Permissions.TicketTypesWrite,
             Permissions.OrdersRead, Permissions.OrdersRefund,
             Permissions.CheckInsWrite, Permissions.CheckInsRead,
+            Permissions.NotificationsRead, Permissions.NotificationsManage,
         ],
         [Roles.EventManager] =
         [

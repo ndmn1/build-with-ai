@@ -1,3 +1,4 @@
+using Acme.Ticketing.Infrastructure.Resilience;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 
 namespace Acme.Ticketing.Infrastructure.Caching;

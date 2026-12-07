@@ -1,7 +1,7 @@
 using Acme.Ticketing.Application.Caching;
 using Microsoft.Extensions.Options;
 
-namespace Acme.Ticketing.Infrastructure.Caching;
+namespace Acme.Ticketing.Infrastructure.Resilience;
 
 public enum CircuitState
 {
@@ -15,13 +15,28 @@ public enum CircuitState
 /// once, so an unavailable cache costs the waiting limit a few times per period, not once per request. Settings are read on each
 /// call; time comes from <see cref="TimeProvider"/>.
 /// </summary>
-public sealed class CircuitBreaker(IOptions<CacheOptions> options, TimeProvider clock)
+public sealed class CircuitBreaker
 {
+    private readonly Func<(int FailuresBeforeOpen, int OpenSeconds)> _settings;
+    private readonly TimeProvider _clock;
     private readonly Lock _gate = new();
     private CircuitState _state = CircuitState.Closed;
     private int _failures;
     private DateTimeOffset _openedAt;
     private bool _probing;
+
+    /// <summary>The breaker of the read cache: thresholds come from <c>Cache:Breaker</c>.</summary>
+    public CircuitBreaker(IOptions<CacheOptions> options, TimeProvider clock)
+        : this(() => (options.Value.Breaker.FailuresBeforeOpen, options.Value.Breaker.OpenSeconds), clock)
+    {
+    }
+
+    /// <summary>A breaker with its own thresholds, read on each call (messaging and notification channels, feature 012).</summary>
+    public CircuitBreaker(Func<(int FailuresBeforeOpen, int OpenSeconds)> settings, TimeProvider clock)
+    {
+        _settings = settings;
+        _clock = clock;
+    }
 
     /// <summary>True while calls are refused or only a probe is allowed. Read by the health check; it never calls the cache.</summary>
     public bool IsOpen
@@ -46,6 +61,26 @@ public sealed class CircuitBreaker(IOptions<CacheOptions> options, TimeProvider 
         }
     }
 
+    /// <summary>
+    /// True while calls are refused: the circuit is open and its open period has not passed, or its one probe is in flight. Unlike
+    /// <see cref="TryAcquire"/> it never takes the probe, so it may be read as often as needed (notification channels, feature 012).
+    /// </summary>
+    public bool IsRefusing
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _state switch
+                {
+                    CircuitState.Open => _clock.GetUtcNow() - _openedAt < TimeSpan.FromSeconds(_settings().OpenSeconds),
+                    CircuitState.HalfOpen => _probing,
+                    _ => false,
+                };
+            }
+        }
+    }
+
     /// <summary>True when the call may go ahead. After the open period, exactly one probe is let through.</summary>
     public bool TryAcquire()
     {
@@ -55,7 +90,7 @@ public sealed class CircuitBreaker(IOptions<CacheOptions> options, TimeProvider 
             {
                 case CircuitState.Closed:
                     return true;
-                case CircuitState.Open when clock.GetUtcNow() - _openedAt >= TimeSpan.FromSeconds(options.Value.Breaker.OpenSeconds):
+                case CircuitState.Open when _clock.GetUtcNow() - _openedAt >= TimeSpan.FromSeconds(_settings().OpenSeconds):
                     _state = CircuitState.HalfOpen;
                     _probing = true;
                     return true;
@@ -92,10 +127,10 @@ public sealed class CircuitBreaker(IOptions<CacheOptions> options, TimeProvider 
         {
             _failures++;
             _probing = false;
-            if (_state == CircuitState.HalfOpen || (_state == CircuitState.Closed && _failures >= options.Value.Breaker.FailuresBeforeOpen))
+            if (_state == CircuitState.HalfOpen || (_state == CircuitState.Closed && _failures >= _settings().FailuresBeforeOpen))
             {
                 _state = CircuitState.Open;
-                _openedAt = clock.GetUtcNow();
+                _openedAt = _clock.GetUtcNow();
                 return true;
             }
 

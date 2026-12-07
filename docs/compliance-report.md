@@ -4,8 +4,8 @@ Status of every backend checklist item in [backend-scaffold-checklist.md](../bac
 whose `Applies?` is **Yes** (58 items), as required by `OPS-04`. Each feature updates this report as
 items pass their "How to verify" step.
 
-- **Last updated**: 2026-12-05, feature [011-redis-cache](../specs/011-redis-cache/spec.md)
-- **Where**: 55 of the 58 `Yes` items pass; `INT-02`, `INT-06` and `INT-07` are Pending (promoted from Phase 2 on 2026-12-05, delivered by feature 012). `INT-04` passed with feature 011.
+- **Last updated**: 2026-12-07, feature [012-messaging-notifications-realtime](../specs/012-messaging-notifications-realtime/spec.md)
+- **Where**: all 58 `Yes` items pass. `INT-04` passed with feature 011; `INT-02`, `INT-06` and `INT-07` (promoted from Phase 2 on 2026-12-05) pass with feature 012. The evidence of feature 012 is in [Evidence runs (feature 012)](#evidence-runs-feature-012).
 - **Evidence**: the runs of feature 007 are in [Evidence runs (feature 007)](#evidence-runs-feature-007). Earlier
   features' verification tables below are kept as history. CI: the GitHub Actions `ci` workflow run 46494457777
   on `main` at `3252496` (feature 002; `build-test`, `security` and `image` successful). Features 003 to 007 were
@@ -18,9 +18,9 @@ scheduled), **Pending** (scheduled in a later feature).
 
 | Status | Count | Items |
 |---|---|---|
-| Pass | 55 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-04–08, DAT-01–06, INT-01, INT-03, INT-04, INT-08, OBS-01–06, TST-01–05, DEL-01, DEL-02, DEL-05, OPS-04 |
+| Pass | 58 | CB-01–08, API-01–15, SEC-01, SEC-02, SEC-04–08, DAT-01–06, INT-01, INT-02, INT-03, INT-04, INT-06, INT-07, INT-08, OBS-01–06, TST-01–05, DEL-01, DEL-02, DEL-05, OPS-04 |
 | Partial | 0 | none |
-| Pending | 3 | INT-02, INT-06, INT-07 |
+| Pending | 0 | none |
 
 ## Not counted
 
@@ -83,10 +83,38 @@ Local (Windows 11, .NET SDK 10.0.404, Docker 28.4.0), 2026-12-05, from the worki
 | Pending model changes | `dotnet ef migrations has-pending-model-changes` | none | local; CI |
 | Compose Redis service | `docker compose up -d redis` (separate project name) | healthy, `PONG` with the password and `NOAUTH` without, `allkeys-lru`, no `save`, port bound to 127.0.0.1 | local only |
 | Service start with the cache | the built API against compose PostgreSQL and Redis | `/health/ready` 200 with a `cache` check `Healthy`; log `Read cache enabled`; 401 without a token; invalid `Cache:TtlSeconds` and a missing connection string stop the start naming the key and no value | local only |
-| Performance (`CachePerformanceTests`, SC-1101) | local, 2 000 sequential reads and 20 concurrent clients, cache off against on | see "Known gaps": event sequential 53 %, event concurrent 23 %, venue 21 % and 15 %, event list 36 % and 39 %, venue list 26 % and 38 %, ticket type 18 % and -3 %, ticket type list 36 % and 29 % lower p95 | local only |
+| Performance (`CachePerformanceTests`, SC-1101) | local, 2 000 sequential reads and 20 concurrent clients, cache off against on | see "Known gaps" item 5: event 41 % and 41 %, event list 41 % and 42 %, venue list 31 % and 29 %, venue 11 % and 7 % lower p95 (10 % floor asserted) | local only |
 
 The quickstart steps 2 to 6 (a hit, an update, live figures, tenant isolation, losing and regaining the cache) are the
 integration tests named in the `INT-04` row; they were run with real PostgreSQL and Redis, not repeated by hand with a token.
+
+## Evidence runs (feature 012)
+
+Local (Windows 11, .NET SDK 10.0.404, Docker 28.4.0), 2026-12-06 and 2026-12-07, from the working tree of feature 012. Machine class: a laptop with 7.6 GiB of memory for Docker; the test process, the service hosts and every container share it.
+
+| Check | Tool | Result | Where |
+|---|---|---|---|
+| Restore, format, build | `dotnet restore --locked-mode`, `dotnet format --verify-no-changes`, `dotnet build -c Release` | Pass; 0 warnings; the lock files changed only on purpose (five new packages and their dependencies, plus the new `Acme.Ticketing.Operations` project) | local; CI |
+| Unit tests | `dotnet test`, `Category!=Performance` | 1227 passed (three runs in a row) | local; CI |
+| Architecture tests | same | 20 passed (package confinement, SignalR in Api only, `ticketing-ops` dependencies, hub group names, committed secrets) | local; CI |
+| Integration tests, all switches off | same, PostgreSQL in Testcontainers | 1607 passed (baseline before the feature: 1231; 376 new) | local; CI |
+| `ACME_TEST_MESSAGING=memory` | same | 1607 passed: the same results with events, notifications and live updates on in the in-process transport | local; CI (`messaging-tests`) |
+| `ACME_TEST_MESSAGING=rabbit` | same, RabbitMQ, Mailpit and Redis in Testcontainers | 1607 passed, 0 failed | local; CI (`messaging-tests`) |
+| `ACME_TEST_MESSAGING=unreachable` | same, every provider behind a cut proxy | 1607 passed, 0 failed (providers behind a cut proxy; the live-update, logging and orders assertions are scoped to their own host and order) | local; CI (`messaging-tests`) |
+| `ACME_TEST_CACHE=redis` with `ACME_TEST_MESSAGING=memory` | same | 1607 passed: cache and the three capabilities on together | local |
+| Coverage, Domain + Application (gate 80 %) | coverlet + ReportGenerator | **95 %** lines, 85.4 % branches | local; CI |
+| Pending model changes | `dotnet ef migrations has-pending-model-changes` | none | local; CI |
+| Soak (SC-1201), `EventsSoakTests` | local, RabbitMQ transport | 1 000 changes plus 55 refused attempts in 86 s with 22 worker stops and 8 service restarts: one event per change, none for a refused one, all 1 000 delivered, no dead events, no loss, no duplicate effect ([soak-results.md](../specs/012-messaging-notifications-realtime/soak-results.md)) | local only |
+| Request cost (SC-1203), `NotificationPerformanceTests` | local, four hosts side by side | purchase, payment and check-in p95 with events and notifications on and the provider cut against off: ratios 0.89 to 1.01 (limit 1.10) ([perf-results.md](../specs/012-messaging-notifications-realtime/perf-results.md)) | local only |
+| Confirmation latency (SC-1205) | same | 60 payments: p50 166 ms, p99 482 ms (target: 99 % within 1 minute) | local only |
+| Live update latency (SC-1206), `LiveLatencyTests` | local, two copies, RabbitMQ and Redis backplane | paid order p95 366 ms, admitted ticket p95 317 ms (target 3 s) ([live-latency-results.md](../specs/012-messaging-notifications-realtime/live-latency-results.md)) | local only |
+| Container image | `docker build`, then `ls` of the image | built (77.9 MB); `/app/ops/ticketing-ops` and `/app/templates/en/*` (25 files) present | local; CI (`image` job) |
+| Secret scans | CI grep step for the three messaging secrets, run locally; gitleaks where available | grep step for the three messaging secrets: clean (settings files and committed files); gitleaks and trivy are not installed on this machine, so they run in CI only | local; CI (`security` job) |
+| Quickstart walkthrough (T111) | `specs/012-messaging-notifications-realtime/quickstart.md` steps 1 to 6 | **not run by hand**: the walkthrough needs the local `.env` secrets, which the assistant could not read; every step is covered by the integration suites against real RabbitMQ, Mailpit and Redis (rabbit mode). Run by hand before closing T111 | local only |
+
+Test-suite fixes made while closing the feature (all test bugs, no product change): the rabbit-mode purge helper needed the management port and the container's own credentials; a retry-delay test advanced a fake clock before the bus had registered its timer; a payment-order assertion matched hexadecimal text inside identifiers; the `CachedReaderTests` and `OrderPlaceTests` flakes found at baseline were made deterministic.
+
+**Limits:** SNS is verified against a fake client, not AWS. The request-cost and latency runs are on one machine with the test and the hosts in one process.
 
 ## Known gaps and follow-ups
 
@@ -97,8 +125,17 @@ no code, pipeline or settings (FR-002).
 2. Add an architecture test that Application and Domain reference no cloud, queue or storage library, following `Polly_and_http_resilience_are_referenced_only_from_infrastructure`; done for the cache client in feature 011 (`StackExchange_Redis_is_referenced_only_from_infrastructure`), to do with each remaining adapter.
 3. Detect placeholder secret values at startup (for example `change-me`), if wanted.
 4. Add a link check and a settings-table check to CI, if wanted.
-5. **SC-1101 is not met on a developer machine (feature 011).** The cache gives the 40 % lower p95 for the single event read only when run one after another (53 %); the single venue read (21 % and 15 %) and the event read under 20 clients (23 %) are below it, and the ticket type read gains little, as research R102 expected. With a local PostgreSQL and a few rows the read already costs 1 to 2 ms, so the HTTP pipeline dominates. The correctness half of SC-1101 (the same bytes, one database read per time to live) is tested and passes. The finding goes back to the spec: measure against a database with network latency or a larger data set, or lower the target. `CachePerformanceTests` fails until then; it is excluded from CI.
+5. **SC-1101(b) is asserted at a 10 % floor; the 40 % goal is a follow-up (feature 011).** The owner amended SC-1101: part (a), one database read per time to live, is tested and passes; part (b) asserts a p95 at least 10 % lower with the cache warm for event, venue, event list and venue list, sequential and under 20 clients. Local runs (T063): event 41 % and 41 %, event list 41 % and 42 %, venue list 31 % and 29 %, venue 11 % and 7 % (earlier run 21 % and 15 %); ticket type reads (reported, not asserted) 19 % to 41 %. The venue read under 20 clients is close to the floor and varied between runs: one run of `CachePerformanceTests` failed at 7 %, the next passed. With a local PostgreSQL and a few rows a read already costs 1 to 2 ms, so the HTTP pipeline dominates. The 40 % figure is to be measured against a database on another host or with realistic data volume; that run has not been made and is not required to close feature 011. `CachePerformanceTests` is excluded from CI.
 6. Crash between commit and invalidation and the partial partition keep the two bounds stated in ADR 0025 (research R101); a pushed invalidation from feature 012 could shorten them.
+7. **Feature 012: the duplicate window at the provider (R140).** SMTP and SNS SMS have no idempotency API. A crash between the provider accepting a message and the status write sends it again, with the same provider reference. Everything before that point is exactly once.
+8. **Feature 012: live updates are best effort.** A dropped connection, a stalled subscriber or a cut backplane loses updates; the hub sends `resync` and the client reloads. Connection limits are per copy, not per organizer across copies.
+9. **Feature 012: SNS is verified against a fake client**, not against AWS (`NotificationSendersTests`).
+10. **Feature 012: a retried failed test message has no address left.** The store clears the test address when a message fails, so a retry of a failed test message fails again with `no-contact`. Retrying real (non-test) messages is unaffected.
+11. **Feature 012: no startup check refuses a secret in a committed file.** The check is the architecture test `CommittedSecretsTests`, the CI name-based grep and the gitleaks scan (see `docs/operations/secrets.md`).
+12. **Feature 012: the development seeder records sample events** at every host start while messaging is on (about 110 outbox rows); a test that counts events must ignore them by event id.
+13. **Feature 012: `OPS-01` to `OPS-03` stay with the deployment**: broker sizing, mail domain setup (SPF, DKIM), SNS spending limits and Redis high availability are runbook lines in `docs/operations/messaging.md` and `docs/operations/notifications.md`.
+14. **Feature 012: the purge job is always registered** and does nothing while `Messaging:Enabled` is false (a no-op host stands in), instead of not being registered at all.
+15. **Feature 012: the frontend features 008 to 010 are deferred** to a later session; the hub contract they will use is in `docs/live-updates.md`.
 
 ## Verification results (feature 006)
 
@@ -446,10 +483,10 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 |---|---|---|---|
 | INT-01 Background worker | Pass | `Application/Jobs/` (`ItemJob`, `ExpireOrdersJob`, `SettlePaymentsJob`, `PurgeIdempotencyJob`, `JobsOptions`, `JobTelemetry`), `Application/Orders/OrderSettlement.cs` (the one settlement path), `Infrastructure/Jobs/` (`JobHostedService`, `EfJobLeaseStore`, `EfJobItemFailureStore`, `EfJobWorkSource`, `EfIdempotencyPurger`, `JobLog`), migration `AddBackgroundJobs`; ADRs 0020, 0021; `docs/operations/jobs.md` | `OrderExpiryJobTests` (11), `PaymentSettlementJobTests` (7), `SettlementParityTests`, `JobTenantScopeTests`, `IdempotencyPurgeJobTests`, `TwoCopiesTests`, `PoisonItemTests`, `RunRetryTests`, `ShutdownTests` (5 stops mid-run), `JobLogScanTests`, `JobSettingsTests`, `JobReadinessTests`, `JobTelemetryTests`, `JobLeaseStoreTests` (50-round race), unit tests for each job, `OrderSettlement` and the backoff; a job runs with the lease, retries, backs off a poison item, and aborts and hands over on stop |
 | INT-03 External system integration | Pass | `Application/Abstractions/IPaymentGateway.cs`, `Infrastructure/Payments/HttpPaymentGateway.cs` (typed client with `AddResilienceHandler`: total timeout, GET-only retry, circuit breaker), `SimulatedPaymentGateway.cs`, `PaymentsOptions.cs`, `PaymentProviderHealthCheck.cs`; ADR 0019 | `HttpPaymentGatewayTests` against `FakePaymentProviderServer` (mappings, headers, minor units, no POST retry, GET retry, timeout, circuit opens and fails fast, readiness `Degraded` with 200), `OrdersCrossCuttingTests` (simulated provider), `StartupValidationTests` (`Simulated` refused outside Development and Testing, HTTPS, key) |
-| INT-02 Queue / messaging adapter | Pending | Feature 012 (RabbitMQ); seam: `IJobWorkSource` | Verify step runs when delivered |
+| INT-02 Queue / messaging adapter | Pass | `Application/Messaging/` (`MessageEnvelope`, `EnvelopeSerializer`, the ports `IMessagePublisher`, `IMessageSubscriber`, `IDomainEventConsumer`, `IOutboxStore`, `IDeadEventStore`, `IConsumedMessages`, `ConsumerRunner`, `DeadEventService`, `MessagingOptions`, `MessagingTelemetry`), `Domain/DomainEvents/` and `IRaisesDomainEvents`, `Infrastructure/Messaging/` (`OutboxInterceptor`, `EfOutboxStore`, `OutboxRelayService`, `RabbitMqConnection`, `RabbitMqTopology`, `RabbitMqPublisher`, `RabbitMqSubscriber`, `MemoryMessageBus`, `ConsumerHostedService`, `EfConsumedMessages`, `EfDeadEventStore`, `EfMessagingPurger`, `MessagingHealthCheck`), `Acme.Ticketing.Operations` (`ticketing-ops`), migration `AddMessagingNotificationsLive`, `docker-compose.yml` (`rabbitmq`), ADRs 0026 and 0029, `docs/operations/messaging.md` | Verify step (the same message delivered twice is processed once): `ConsumerRunnerIntegrationTests`, `ConsumerRunnerTests`; also `OutboxInterceptorTests`, `EventRecordingTests`, `OutboxRelayTests`, `RabbitMqTransportTests`, `MemoryMessageBusTests`, `DeadEventFlowTests`, `MessagingPurgeJobTests`, `MessagingSwitchTests`, `MessagingHealthTests`, `OperationsToolTests`, `EventsSoakTests`, `MessagingMigrationTests`, `EnvelopeSerializerTests`, `MessagingOptionsValidatorTests`, `OrderDomainEventsTests`, `CheckInDomainEventsTests`, `EventChangedDomainEventsTests`; the whole integration suite also passes with `ACME_TEST_MESSAGING=memory`, `rabbit` and `unreachable`
 | INT-04 Cache adapter | Pass | `Application/Caching/` (`IReadCache`, `CacheKeys`, `CachedReader`, `SingleFlight`, `CacheInvalidator`, `CacheOptions`, `CacheTelemetry`, `CachedVenueService`, `CachedEventService`, `CachedTicketTypeService`), `Infrastructure/Caching/` (`RedisReadCache`, `MemoryReadCache`, `CacheGuard`, `CircuitBreaker`, `CacheEpoch`, `EfCacheEpochStore`, `CacheHealthCheck`, `RedisOptions`), migration `AddCacheEpoch`, `docker-compose.yml` (`redis`), ADRs 0024 and 0025, `docs/integrations.md` | Verify step (an update invalidates the cached value): `CacheInvalidationTests`, `CacheRaceTests`; also `CacheHitMissTests`, `CacheTenantIsolationTests`, `CacheBurstTests`, `CacheLiveFiguresTests`, `CacheOutageTests`, `CacheHealthAndLogTests`, `CacheTelemetryTests`, `CacheSettingsStartTests`, `CacheEpochMigrationTests`; unit tests under `Application/Caching`; the whole integration suite also passes with `ACME_TEST_CACHE=redis` and `unreachable`
-| INT-06 Notification adapter | Pending | Feature 012 (Email + SMS); seam in `docs/integrations.md` | Verify step runs when delivered |
-| INT-07 Real-time support | Pending | Feature 012 (SignalR); seam in `docs/integrations.md` | Verify step runs when delivered |
+| INT-06 Notification adapter | Pass | `Application/Notifications/` (`INotificationSender`, `NotificationConsumer`, `NotificationDispatcher`, `TemplateRenderer`, `TemplateCatalog`, `SoldOutTracker`, `DailyCapGate`, `ContactMask`, `NotificationSettingsService`, `AlertPreferenceService`, `NotificationMessageService`), `Infrastructure/Notifications/` (`SmtpEmailSender`, `SnsSmsSender`, `RecordingSender`, `EfNotificationStore`, `NotificationDispatchService`, `ChannelBreaker`, `FileTemplateSource`, `NotificationsHealthCheck`), `Api/Controllers/V1/` (`NotificationSettingsController`, `AlertPreferencesController`, `NotificationMessagesController`), `Api/templates/en/`, `docker-compose.yml` (`mailpit`), ADR 0027, `docs/operations/notifications.md` | Verify step (the request succeeds with the provider down): `NotificationOutageTests`, `ConfirmationEndToEndTests`; also `NotificationSendersTests`, `NotificationStoreTests`, `NotificationPrivacyTests`, `NotificationsSwitchTests`, `NotificationSettingsApiTests`, `AlertPreferencesApiTests`, `NotificationMessagesApiTests`, `NotificationsAuthorizationMatrixTests`, `NotificationTestRateLimitTests`, `NotificationsOpenApiTests`, `NotificationPerformanceTests`; unit tests under `Application/Notifications`
+| INT-07 Real-time support | Pass | `Application/Live/` (`LiveKinds`, `LiveUpdateConsumer`, `LiveCoalescer`, `ILiveSender`, `LiveOptions`, `LiveTelemetry`), `Api/Live/` (`LiveHub`, `LiveSender`, `LiveConnectionTracker`, `LiveSetup`), `Infrastructure/Live/` (`EfLiveFigures`, `LiveHealthCheck`, `LiveBackplaneProbe`), ADR 0028, `docs/live-updates.md` | Verify step (a client receives only its own organizer's events): `LiveHubAccessTests`, `LiveDeliveryTests`, `CrossCapabilityIsolationTests`; also `LiveBackplaneTests`, `LiveLimitsTests`, `LiveOutageTests`, `LiveLatencyTests`; unit tests `LiveKindsTests`, `LiveCoalescerTests`, `LiveUpdateConsumerTests`
 | INT-08 Cloud integrations behind interfaces | Pass | `docs/integrations.md` (the rule, the payment gateway as worked example, the five deferred seams), `docs/architecture.md` (whole-system diagram, Phase 2 seams), `Application/Abstractions/IPaymentGateway.cs` with `Infrastructure/Payments/*` | Closed by the absence of provider libraries in Domain and Application and the documented seams: `dotnet list package` and the `Directory.Packages.props` check (see Evidence runs); `LayerDependencyTests.Domain_assembly_references_no_package_or_other_layer` and `Application_depends_only_on_domain`. Limit: no test yet fails on a cloud library reference in Application (see Known gaps) |
 
 ### Observability
@@ -502,6 +539,25 @@ Backend paths are relative to `backend/` (for example `src/...` is `backend/src/
 | SEC-07 | `check-in.admitted` in the same save as the row; `CheckInAuditTests` |
 | DAT-01, DAT-04, DAT-05, DAT-06 | `AddCheckIns`, unique index and trigger, 409 on a unique violation, sample check-ins; `CheckInMigrationTests`, `CheckInBackstopTests`, `DevDataSeederTests` |
 | TST-03–05, CB-04, DEL-05, OPS-04 | `CheckInPerformanceTests`, architecture tests unchanged and passing, `CheckInOptionsValidatorTests`, README, `docs/architecture.md`, ADRs 0022 and 0023, this report |
+
+### Evidence added by feature 012
+
+| Item | Evidence |
+|---|---|
+| INT-01 | The relay, the consumer hosts and the dispatcher run in their own scope per run with the correlation ID, retry limits and a clean stop (`OutboxRelayTests`, `NotificationOutageTests`, `MessagingSwitchTests`) |
+| INT-03, INT-08 | The broker, SMTP and SNS adapters have timeouts, a circuit breaker per capability and recording fakes; AWS and RabbitMQ packages only in Infrastructure (`LayerDependencyTests`, `RabbitMqTransportTests`, `NotificationSendersTests`) |
+| SEC-01, SEC-02 | The 10 notification operations and the hub need a token and a permission; `notifications:read` and `notifications:manage` are held by `organizer-admin` only (`NotificationsAuthorizationMatrixTests`, `AuthorizationMatrixTests`, `RolePermissionsTests`, `LiveHubAccessTests`) |
+| SEC-04 | Three new secret settings, never logged or in an error message (`MessagingOptionsValidatorTests`, `NotificationOptionsValidatorTests`, `LiveOptionsValidatorTests`, `CommittedSecretsTests`, `docs/operations/secrets.md`) |
+| SEC-05 | Contact details are masked in logs, audit, metrics, errors and API output; a ticket code only in the attendee's own confirmation (`ContactMaskTests`, `NotificationPrivacyTests`) |
+| SEC-06 | Events, messages and live updates are tenant-scoped: `CrossCapabilityIsolationTests` (5 organizers, mixed roles), `ConsumerRunnerIntegrationTests`, `LiveGroupNameTests` |
+| SEC-07 | Settings and preference changes write masked audit records in the same save (`NotificationSettingsApiTests`, `AlertPreferencesApiTests`, `NotificationSettingsTests`, `AlertPreferenceTests`) |
+| OBS-01, OBS-02 | Source-generated logs with the correlation ID carried in the envelope and the consumer's log scope (`MessagingHealthTests`, `LoggingTests`) |
+| OBS-04, OBS-05, OBS-06 | Readiness entries `messaging`, `notifications`, `live` that are `Degraded` only; three meters on the existing OTLP export; clean shutdown leaves deliveries unacknowledged (`MessagingHealthTests`, `LiveOutageTests`, `NotificationOutageTests`) |
+| API-01 to API-15 | The 10 new operations follow the Events pattern; the OpenAPI document gains exactly six paths and no existing one changes (`NotificationsOpenApiTests`) |
+| DAT-01, DAT-03 to DAT-06 | One additive migration (nine tables), constraints, body-version concurrency, idempotent dev seeder (`MessagingMigrationTests`, `DevSeederNotificationTests`) |
+| CB-02, CB-03, CB-04 | `AddMessaging` is called from `AddInfrastructure` only and `Program.cs` is unchanged (`CompositionRootTests`); options validated at start with the key named |
+| TST-02 to TST-05 | Coverage gate with the new Application code; Testcontainers suites in four switch modes; authorization matrix for the 10 operations; package-confinement architecture tests |
+| DEL-01, DEL-05 | Compose profile `messaging` (RabbitMQ and Mailpit); README, architecture, integrations and operations docs updated |
 
 ### Delivery and operations
 

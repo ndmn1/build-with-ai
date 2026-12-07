@@ -13,6 +13,7 @@ alternatives and the consequences, and links the files that implement it. The de
 | 005 | [research.md](../../specs/005-background-workers/research.md) | `R68`–`R81` |
 | 006 | [research.md](../../specs/006-check-in/research.md) | `R82`–`R96` |
 | 011 | [research.md](../../specs/011-redis-cache/research.md) | `R98`–`R112` |
+| 012 | [research.md](../../specs/012-messaging-notifications-realtime/research.md) | `R113`–`R140` |
 
 Feature 007 (documentation and compliance closure) adds `R97`–`R111` in
 [its research](../../specs/007-docs-compliance-closure/research.md) and no ADR, because it changes no design.
@@ -44,6 +45,10 @@ Feature 007 (documentation and compliance closure) adds `R97`–`R111` in
 | [0023](0023-cursor-paging-and-refusal-statuses.md) | Cursor paging, refusals as 404 and 422, and lookups as POST | Accepted |
 | [0024](0024-read-cache-as-service-decorators-with-scope-tokens.md) | Read cache as service decorators with scope tokens | Accepted |
 | [0025](0025-failure-and-recovery-of-the-read-cache.md) | Failure and recovery of the read cache | Accepted |
+| [0026](0026-domain-events-through-an-entity-raised-outbox.md) | Domain events through an entity-raised outbox | Accepted |
+| [0027](0027-notifications-plan-then-dispatch-with-an-outage-safe-retry-rule.md) | Notifications: plan, then dispatch, with an outage-safe retry rule | Accepted |
+| [0028](0028-live-updates-signalr-groups-by-update-kind-and-a-redis-backplane.md) | Live updates: SignalR groups by update kind and a Redis backplane | Accepted |
+| [0029](0029-an-operations-tool-for-dead-events.md) | An operations tool for dead events | Accepted |
 
 To add an ADR, copy the structure of an existing one, use the next number, and add a row here. When a
 decision is replaced, set the old ADR's status to `Superseded by NNNN` instead of deleting it.

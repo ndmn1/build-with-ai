@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Acme.Ticketing.Application.Identity;
 using Acme.Ticketing.IntegrationTests.Infrastructure;
+using Acme.Ticketing.IntegrationTests.Notifications;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Controllers;
@@ -50,6 +51,16 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
         ("GET", "/api/v1/events/{eventId}/check-ins", Permissions.CheckInsRead),
         ("GET", "/api/v1/events/{eventId}/attendance", Permissions.CheckInsRead),
         ("POST", "/api/v1/events/{eventId}/ticket-lookups", Permissions.CheckInsLookup),
+        ("GET", "/api/v1/notification-settings", Permissions.NotificationsRead),
+        ("PUT", "/api/v1/notification-settings", Permissions.NotificationsManage),
+        ("GET", "/api/v1/alert-preferences", Permissions.NotificationsRead),
+        ("GET", "/api/v1/alert-preferences/{userId}", Permissions.NotificationsRead),
+        ("PUT", "/api/v1/alert-preferences/{userId}", Permissions.NotificationsManage),
+        ("DELETE", "/api/v1/alert-preferences/{userId}", Permissions.NotificationsManage),
+        ("GET", "/api/v1/notification-messages", Permissions.NotificationsRead),
+        ("GET", "/api/v1/notification-messages/{id}", Permissions.NotificationsRead),
+        ("POST", "/api/v1/notification-messages", Permissions.NotificationsManage),
+        ("POST", "/api/v1/notification-messages/{id}/retries", Permissions.NotificationsManage),
     ];
 
     /// <summary>The attendee of organizer A who owns the orders <see cref="ExistingItemsAsync"/> inserts.</summary>
@@ -69,6 +80,11 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
         }
     }
 
+    /// <summary>The live-update hub exists only while live updates are on; its own policy and tests are in the Live folder.</summary>
+    private static bool IsLiveHub(RouteEndpoint endpoint) =>
+        endpoint.RoutePattern.RawText?.StartsWith("api/v1/live", StringComparison.OrdinalIgnoreCase) == true
+        || endpoint.RoutePattern.RawText?.StartsWith("/api/v1/live", StringComparison.OrdinalIgnoreCase) == true;
+
     /// <summary>Public on purpose (contracts/security-http.md "Credential").</summary>
     private static readonly string[] PublicRoutes = ["health/live", "health/ready"];
 
@@ -77,7 +93,7 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
     {
         var endpoints = Factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
             .OfType<RouteEndpoint>()
-            .Where(e => !IsTestOnly(e))
+            .Where(e => !IsTestOnly(e) && !IsLiveHub(e))
             .ToList();
         endpoints.ShouldNotBeEmpty();
 
@@ -150,6 +166,12 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
             return;
         }
 
+        if (method == "PUT" && path.StartsWith("/api/v1/alert-preferences/", StringComparison.Ordinal))
+        {
+            // Creates or replaces: organizer B's call makes B's own preference (201), it never reaches A's (NotificationsAuthorizationMatrixTests).
+            return;
+        }
+
         // Organizer A's item, addressed by organizer B's user who holds the permission: an administrator, or for the
         // attendee's own orders an attendee of organizer B.
         var item = await ExistingItemsAsync(path, TestData.OrganizerA);
@@ -209,6 +231,18 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
     /// <summary>The route parameters of an existing item of <paramref name="organizer"/> for <paramref name="path"/>.</summary>
     private async Task<IReadOnlyDictionary<string, Guid>> ExistingItemsAsync(string path, Guid organizer)
     {
+        if (path.StartsWith("/api/v1/alert-preferences/", StringComparison.Ordinal))
+        {
+            var userId = Guid.CreateVersion7();
+            await NotificationTestSupport.SaveAlertAsync(Factory, organizer, userId.ToString("D"), "matrix@organizer.example", "order-paid");
+            return new Dictionary<string, Guid> { ["{userId}"] = userId };
+        }
+
+        if (path.StartsWith("/api/v1/notification-messages/", StringComparison.Ordinal))
+        {
+            return new Dictionary<string, Guid> { ["{id}"] = await NotificationTestSupport.InsertMessageAsync(Factory, organizer, "failed") };
+        }
+
         if (path.StartsWith("/api/v1/venues", StringComparison.Ordinal))
         {
             return new Dictionary<string, Guid> { ["{id}"] = await TestData.InsertVenueAsync(Factory.ConnectionString, tenantId: organizer) };
@@ -276,6 +310,26 @@ public sealed class AuthorizationMatrixTests(ApiFactory factory) : IntegrationTe
                 buyerEmail = "matrix@example.com",
                 lines = new[] { new { ticketTypeId = items.GetValueOrDefault("{ticketTypeId}"), quantity = 1 } },
             };
+        }
+
+        if (path == "/api/v1/notification-settings")
+        {
+            return new { enabled = true, language = "en", attendeeConfirmations = new { email = true, sms = false }, version = 0 };
+        }
+
+        if (path.StartsWith("/api/v1/alert-preferences/", StringComparison.Ordinal))
+        {
+            return new { email = "matrix@organizer.example", version = 1, subscriptions = new[] { new { kind = "order-paid", channel = "email" } } };
+        }
+
+        if (path == "/api/v1/notification-messages")
+        {
+            return new { channel = "email", to = "matrix@organizer.example" };
+        }
+
+        if (path.EndsWith("/retries", StringComparison.Ordinal))
+        {
+            return new { };
         }
 
         if (path.EndsWith("/pay", StringComparison.Ordinal))

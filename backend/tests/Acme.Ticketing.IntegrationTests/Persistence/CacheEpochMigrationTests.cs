@@ -12,6 +12,8 @@ public sealed class CacheEpochMigrationTests(ApiFactory factory) : IClassFixture
 {
     private const string AddCheckIns = "20261204202319_AddCheckIns";
 
+    private const string AddCacheEpoch = "20261205145610_AddCacheEpoch";
+
     [Fact]
     public async Task Upgrading_feature_006_data_keeps_every_existing_row_and_column_and_adds_only_cache_epoch()
     {
@@ -29,7 +31,7 @@ public sealed class CacheEpochMigrationTests(ApiFactory factory) : IClassFixture
         var columnsBefore = await ReadColumnsAsync(connectionString);
         var tablesBefore = await ReadTablesAsync(connectionString);
 
-        await PostgresFixture.MigrateAsync(connectionString);
+        await MigrateToAsync(connectionString, AddCacheEpoch);
 
         (await ReadRowsAsync(connectionString)).ShouldBe(rowsBefore);
         (await ReadColumnsAsync(connectionString)).ShouldBe(columnsBefore);
@@ -57,7 +59,7 @@ public sealed class CacheEpochMigrationTests(ApiFactory factory) : IClassFixture
     public async Task The_down_migration_removes_cache_epoch_and_nothing_else()
     {
         var connectionString = await CreateEmptyDatabaseAsync();
-        await PostgresFixture.MigrateAsync(connectionString);
+        await MigrateToAsync(connectionString, AddCacheEpoch);
         var tablesWith = await ReadTablesAsync(connectionString);
 
         await using (var db = PostgresFixture.CreateDbContext(connectionString, Guid.Empty))
@@ -68,6 +70,12 @@ public sealed class CacheEpochMigrationTests(ApiFactory factory) : IClassFixture
         var tablesWithout = await ReadTablesAsync(connectionString);
         tablesWith.Except(tablesWithout).ShouldBe(["cache_epoch"]);
         tablesWithout.Except(tablesWith).ShouldBeEmpty();
+    }
+
+    private static async Task MigrateToAsync(string connectionString, string migration)
+    {
+        await using var db = PostgresFixture.CreateDbContext(connectionString, Guid.Empty);
+        await db.GetService<IMigrator>().MigrateAsync(migration);
     }
 
     private async Task<string> CreateEmptyDatabaseAsync()

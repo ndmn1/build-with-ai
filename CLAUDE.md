@@ -17,6 +17,7 @@ dotnet build -c Release                              # warnings are errors: must
 dotnet test -c Release --filter "Category!=Performance" --collect:"XPlat Code Coverage" --results-directory TestResults
 dotnet test tests/Acme.Ticketing.IntegrationTests -c Release --filter "FullyQualifiedName~ListEventsTests"   # one test class
 dotnet test tests/Acme.Ticketing.IntegrationTests -c Release --filter "Category=Performance"                 # SC-005, local only
+ACME_TEST_MESSAGING=memory|rabbit|unreachable dotnet test tests/Acme.Ticketing.IntegrationTests -c Release --filter "Category!=Performance"   # events switch modes (also ACME_TEST_CACHE=redis|unreachable)
 dotnet tool restore                                  # dotnet-ef and reportgenerator
 dotnet reportgenerator -reports:"TestResults/**/coverage.cobertura.xml" -targetdir:coverage-report -reporttypes:"Html;JsonSummary" -assemblyfilters:"+Acme.Ticketing.Domain;+Acme.Ticketing.Application"   # gate: 80 % lines
 dotnet ef migrations add <Name> --project src/Acme.Ticketing.Infrastructure --startup-project src/Acme.Ticketing.Api --output-dir Persistence/Migrations
@@ -40,13 +41,13 @@ If these disagree, configuration.md and the checklists win. Stop and tell the us
 
 ## Scope
 
-- Backend checklist `Applies?: Yes` (58 items) is **Phase 1** plus the four items promoted from Phase 2 on 2026-12-05 (INT-02 and INT-06 and INT-07 in feature 012, INT-04 in feature 011): build and verify these.
+- Backend checklist `Applies?: Yes` (58 items) is **Phase 1** plus the four items promoted from Phase 2 on 2026-12-05 (INT-04 in feature 011, built; INT-02, INT-06 and INT-07 in feature 012, built, their compliance rows are closed by the last tasks of feature 012): build and verify these. The count stays 58 because the promotion already raised it from 54.
 - `Applies?: Deferred (Phase 2)`: INT-05 object storage and SEC-03 service-to-service auth. Don't implement them yet, but design so each can be added later behind an application interface without reworking existing code. Their configuration answers (MinIO, client credentials) are already decided.
 - `Applies?: Deferred (Phase 3)`: TST-06, OPS-01 to OPS-03. These need a deployed environment; the OPS items may be delivered as docs only.
 - `API-16` is `No`, because the API is code-first (`API09`).
 - An item is done only when its **How to verify** step passes. `OPS-04` requires `docs/compliance-report.md` to list every `Yes` item with result, implementing files and covering tests. Update it as items are completed.
 - Checklist **Example** blocks use the C# / ASP.NET Core baseline, which is the chosen stack.
-- **Frontend (`FE01`–`FE13`)** is in scope after backend feature 007. Its requirements are the `WEB-` items in [frontend-scaffold-checklist.md](frontend-scaffold-checklist.md), delivered in features 008–010 per that file's Scheduling table. Frontend apps use only the public `/api/v1` contract and never reach the database or backend internals. `docs/compliance-report.md` also lists the `WEB-` items once 008 starts.
+- **Frontend (`FE01`–`FE13`)** is in scope after backend feature 007. Its requirements are the `WEB-` items in [frontend-scaffold-checklist.md](frontend-scaffold-checklist.md), delivered in features 008–010 per that file's Scheduling table. Frontend apps use only the public `/api/v1` contract and never reach the database or backend internals. `docs/compliance-report.md` also lists the `WEB-` items once 008 starts. **Status (2026-12-07): deferred.** Features 008–010 are not started; they continue in a later session, once `frontend-scaffold-checklist.md` has been reviewed. The backend (001–012) does not wait for them: the API contract and the live-update hub contract (`docs/live-updates.md`) they will use are stable.
 
 ## Workflow (Spec Kit)
 
@@ -72,8 +73,10 @@ Planned features:
 | 008 | Frontend foundation + organizer portal: `web/` workspace, shared UI kit and generated API client, sign-in (backend-for-frontend), events, venues and ticket types management |
 | 009 | Attendee storefront: public event browsing, ticket purchase, my tickets (QR codes) |
 | 010 | Door check-in app: installable web app, camera QR scanning, check-in |
+| 011 | Redis read cache for venues, events and ticket types (INT-04); off by default |
+| 012 | Domain events with an outbox and RabbitMQ (INT-02), email and SMS notifications (INT-06), live updates over SignalR with a Redis backplane (INT-07), the `ticketing-ops` tool for dead events (`backend/src/Acme.Ticketing.Operations`) |
 
-Phase 2 items are added after 007. Frontend features 008–010 also follow 007; the order between them and Phase 2 is decided when 007 is done.
+Phase 2 items that remain (INT-05, SEC-03) are added after 007; features 011 and 012 were promoted ahead of them. Frontend features 008–010 also follow 007 and are deferred (status 2026-12-07: not started, to continue in a later session); the order between them and Phase 2 is decided when that session starts.
 
 ## Cross-cutting rules that span many files
 

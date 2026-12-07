@@ -148,7 +148,10 @@ public sealed class CachedReaderTests : IDisposable
     [Fact]
     public async Task A_failed_leader_makes_the_waiters_load_again_at_most_twice_in_all()
     {
-        var gate = new TaskCompletionSource();
+        // The second load is held until the woken waiters have all elected again; a load that ends before that leaves its flight, and
+        // a waiter that elects after it is a new leader by design. Holding it makes the count deterministic.
+        var firstGate = new TaskCompletionSource();
+        var secondGate = new TaskCompletionSource();
         var calls = 0;
         var reader = Reader();
 
@@ -159,23 +162,46 @@ public sealed class CachedReaderTests : IDisposable
                 var call = Interlocked.Increment(ref calls);
                 if (call == 1)
                 {
-                    await gate.Task;
+                    await firstGate.Task;
                     throw new InvalidOperationException("the first load fails");
                 }
 
+                await secondGate.Task;
                 return new Sample(1, "one");
             },
             CancellationToken.None);
 
         var leader = Task.Run(Read);
-        await Task.Delay(100);
+        await WaitUntil(() => Volatile.Read(ref calls) == 1);
         var waiters = Enumerable.Range(0, 20).Select(_ => Task.Run(Read)).ToList();
         await Task.Delay(100);
-        gate.SetResult();
+        firstGate.SetResult();
 
         await Should.ThrowAsync<InvalidOperationException>(() => leader);
+        await WaitUntil(() => Volatile.Read(ref calls) == 2);
+        for (var idle = 0; idle < 50; idle++)
+        {
+            while (ThreadPool.PendingWorkItemCount > 0)
+            {
+                await Task.Yield();
+            }
+
+            await Task.Yield();
+        }
+
+        secondGate.SetResult();
         await Task.WhenAll(waiters);
-        calls.ShouldBeLessThanOrEqualTo(2);
+        calls.ShouldBe(2);
+    }
+
+    private static async Task WaitUntil(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!condition())
+        {
+            DateTime.UtcNow.ShouldBeLessThan(deadline);
+            await Task.Delay(5);
+        }
     }
 
     [Fact]

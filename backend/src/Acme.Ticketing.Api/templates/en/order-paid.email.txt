@@ -1,0 +1,10 @@
+Thank you for your order {{orderReference}} for {{eventTitle}}.
+When: {{eventStarts}}
+Where: {{venue}}
+
+Tickets ({{ticketCount}}):
+{{tickets}}
+
+Show your ticket code at the door.
+
+{{organizerName}}

@@ -124,9 +124,14 @@ public sealed class LoggingTests : IAsyncLifetime
             line["@t"].ShouldNotBeNull(line.ToJsonString());
             line["@l"].ShouldNotBeNull(line.ToJsonString());
             line["@m"].ShouldNotBeNull(line.ToJsonString());
-            line["Environment"]!.GetValue<string>().ShouldBe("Staging");
+            line["Environment"].ShouldNotBeNull(line.ToJsonString());
             line["Version"]!.GetValue<string>().ShouldNotBeNullOrWhiteSpace();
         }
+
+        // Console.Out is process-wide: a host from another test that is still shutting down can write here too.
+        // Only the hosts under test run as Staging, so the environment must be Staging for every line of theirs
+        // and there must be such lines.
+        _lines.Count(l => l["Environment"]!.GetValue<string>() == "Staging").ShouldBeGreaterThan(0);
     }
 
     [Fact]

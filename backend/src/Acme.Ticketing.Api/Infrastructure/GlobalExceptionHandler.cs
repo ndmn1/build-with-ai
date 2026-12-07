@@ -1,5 +1,6 @@
 using System.Globalization;
 using Acme.Ticketing.Application.Common;
+using Acme.Ticketing.Application.Notifications;
 using Acme.Ticketing.Application.Orders;
 using Acme.Ticketing.Domain.CheckIns;
 using Acme.Ticketing.Domain.Common;
@@ -89,6 +90,21 @@ public sealed partial class GlobalExceptionHandler(
             Type = ProblemTypes.PaymentUnavailable,
             Title = "Payment provider unavailable",
             Detail = unavailable.Message,
+        },
+        NotificationNotRetryableException notRetryable => new ProblemDetails
+        {
+            Status = StatusCodes.Status409Conflict,
+            Type = ProblemTypes.NotificationNotRetryable,
+            Title = "Notification not retryable",
+            Detail = notRetryable.Message,
+            Extensions = { ["messageStatus"] = notRetryable.Status },
+        },
+        NotificationsOffException off => new ProblemDetails
+        {
+            Status = StatusCodes.Status422UnprocessableEntity,
+            Type = ProblemTypes.NotificationsOff,
+            Title = "Notifications are off",
+            Detail = off.Message,
         },
         DomainValidationException domain => Validation(new Dictionary<string, string[]>
         {

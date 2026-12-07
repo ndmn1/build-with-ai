@@ -1,4 +1,5 @@
 using Acme.Ticketing.Application.Caching;
+using Acme.Ticketing.Infrastructure.Resilience;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Diagnostics.HealthChecks;

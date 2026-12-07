@@ -17,6 +17,9 @@ public sealed class JobsOptions
 
     public const string IdempotencyPurgeName = "idempotency-purge";
 
+    /// <summary>The purge of outbox, consumed, dead-event and notification records (feature 012 research R120); exists only while <c>Messaging:Enabled</c>.</summary>
+    public const string MessagingPurgeName = "messaging-purge";
+
     /// <summary>The master switch: false means this copy runs only the API (FR-419).</summary>
     public bool Enabled { get; set; } = true;
 
@@ -42,6 +45,8 @@ public sealed class JobsOptions
     public JobOptions PaymentSettlement { get; set; } = new() { IntervalSeconds = 60, BatchSize = 200 };
 
     public JobOptions IdempotencyPurge { get; set; } = new() { IntervalSeconds = 900, BatchSize = 5000 };
+
+    public JobOptions MessagingPurge { get; set; } = new() { IntervalSeconds = 900, BatchSize = 5000 };
 
     public TimeSpan Skew => TimeSpan.FromSeconds(ClockSkewToleranceSeconds);
 }
@@ -73,6 +78,7 @@ public sealed class JobsOptionsValidator : IValidateOptions<JobsOptions>
         CheckJob(failures, "OrderExpiry", options.OrderExpiry, 5000);
         CheckJob(failures, "PaymentSettlement", options.PaymentSettlement, 5000);
         CheckJob(failures, "IdempotencyPurge", options.IdempotencyPurge, 100_000);
+        CheckJob(failures, "MessagingPurge", options.MessagingPurge, 100_000);
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
     }
 

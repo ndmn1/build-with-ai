@@ -3,6 +3,9 @@ using Acme.Ticketing.Api.Options;
 using Acme.Ticketing.Application.Caching;
 using Acme.Ticketing.Application.CheckIns;
 using Acme.Ticketing.Application.Jobs;
+using Acme.Ticketing.Application.Live;
+using Acme.Ticketing.Application.Messaging;
+using Acme.Ticketing.Application.Notifications;
 using Microsoft.Extensions.Options;
 using OpenTelemetry;
 using OpenTelemetry.Exporter;
@@ -37,6 +40,8 @@ public static class OpenTelemetrySetup
             .WithTracing(tracing => tracing
                 .AddAspNetCoreInstrumentation()
                 .AddHttpClientInstrumentation()
+                .AddSource(ConsumerRunner.ActivitySourceName) // messaging.consume and, with the same source name, the relay span messaging.relay.publish
+                .AddSource(NotificationDispatcher.ActivitySourceName) // notifications.send
                 .AddProcessor(sp => CreateTraceExportProcessor(sp.GetRequiredService<IOptions<OpenTelemetryOptions>>().Value)))
             .WithMetrics(metrics => metrics
                 .AddAspNetCoreInstrumentation()
@@ -44,6 +49,9 @@ public static class OpenTelemetrySetup
                 .AddMeter(JobTelemetry.MeterName)
                 .AddMeter(CheckInTelemetry.MeterName)
                 .AddMeter(CacheTelemetry.MeterName)
+                .AddMeter(MessagingTelemetry.MeterName)
+                .AddMeter(NotificationTelemetry.MeterName)
+                .AddMeter(LiveTelemetry.MeterName)
                 .AddReader(sp => CreateMetricReader(sp.GetRequiredService<IOptions<OpenTelemetryOptions>>().Value)));
 
         return services;

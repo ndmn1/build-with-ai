@@ -1,0 +1,1 @@
+{{organizerName}}: order {{orderReference}} confirmed for {{eventTitle}} on {{eventStarts}}, {{ticketCount}} ticket(s).

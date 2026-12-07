@@ -22,7 +22,7 @@ public sealed class HealthCheckTests(ApiFactory factory) : IntegrationTestBase(f
         var response = await AnonymousClient.GetAsync("/health/ready");
 
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await response.Content.ReadAsStringAsync()).ShouldBe("Healthy");
+        (await response.Content.ReadAsStringAsync()).ShouldBe(MessagingTestMode.ExpectedReadiness);
     }
 
     [Theory]
@@ -38,12 +38,32 @@ public sealed class HealthCheckTests(ApiFactory factory) : IntegrationTestBase(f
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
         response.Content.Headers.ContentType!.MediaType.ShouldBe("application/json");
         var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
-        body["status"]!.GetValue<string>().ShouldBe("Healthy");
+        body["status"]!.GetValue<string>().ShouldBe(MessagingTestMode.ExpectedReadiness);
         var checks = body["checks"]!.AsObject();
-        checks.Select(c => c.Key).ShouldBe(Factory.CacheEnabled ? ["database", "payment-provider", "cache"] : ["database", "payment-provider"], ignoreOrder: true);
+        var expected = new List<string> { "database", "payment-provider" };
+        if (Factory.CacheEnabled)
+        {
+            expected.Add("cache");
+        }
+
+        if (Factory.MessagingMode != MessagingTestMode.Off)
+        {
+            expected.AddRange(["messaging", "notifications", "live"]);
+        }
+
+        checks.Select(c => c.Key).ShouldBe(expected, ignoreOrder: true);
         foreach (var check in checks)
         {
-            check.Value!["status"]!.GetValue<string>().ShouldBe("Healthy");
+            var status = check.Value!["status"]!.GetValue<string>();
+            if (Factory.MessagingMode == MessagingTestMode.Unreachable && check.Key is "messaging" or "notifications" or "live")
+            {
+                status.ShouldBeOneOf("Healthy", "Degraded");
+            }
+            else
+            {
+                status.ShouldBe("Healthy");
+            }
+
             check.Value["durationMs"].ShouldNotBeNull();
         }
 
@@ -64,6 +84,6 @@ public sealed class HealthCheckTests(ApiFactory factory) : IntegrationTestBase(f
         var response = await AnonymousClient.SendAsync(request);
 
         response.Content.Headers.ContentType!.MediaType.ShouldBe("text/plain");
-        (await response.Content.ReadAsStringAsync()).ShouldBe("Healthy");
+        (await response.Content.ReadAsStringAsync()).ShouldBe(MessagingTestMode.ExpectedReadiness);
     }
 }

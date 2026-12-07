@@ -1,0 +1,3 @@
+Order {{orderReference}} expired for {{eventTitle}} and its tickets were released.
+
+{{organizerName}}

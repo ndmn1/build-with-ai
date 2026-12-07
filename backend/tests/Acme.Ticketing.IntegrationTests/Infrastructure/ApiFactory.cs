@@ -64,6 +64,24 @@ public class ApiFactory : WebApplicationFactory<Program>
 
     public InMemoryLogSink Logs { get; } = new();
 
+    /// <summary>The messaging mode of this copy: the test's own <see cref="ApiFactoryOptions.MessagingMode"/> or the suite's <c>ACME_TEST_MESSAGING</c>.</summary>
+    public string MessagingMode => MessagingTestMode.Parse(_options.MessagingMode ?? MessagingTestMode.Value);
+
+    /// <summary>
+    /// Another running copy of the service on the same database and the same providers (broker, Mailpit, Redis backplane), as a second
+    /// instance in a deployment; <paramref name="settings"/> override single settings of the copy only. Dispose it like any factory.
+    /// </summary>
+    public ApiFactory CreateCopy(IReadOnlyDictionary<string, string?>? settings = null)
+    {
+        var merged = _options.Settings.ToDictionary(s => s.Key, s => s.Value);
+        foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
+        {
+            merged[key] = value;
+        }
+
+        return new ApiFactory(_options with { ConnectionString = ConnectionString, Settings = merged });
+    }
+
     public string EnvironmentName => _options.Environment;
 
     /// <summary>The in-memory sandbox provider the app uses in Testing: script outcomes and read recorded calls (T057).</summary>
@@ -128,6 +146,12 @@ public class ApiFactory : WebApplicationFactory<Program>
                 settings[key] = value;
             }
 
+            // The suite's messaging mode (ACME_TEST_MESSAGING), then the test's own settings over it.
+            foreach (var (key, value) in MessagingSettings)
+            {
+                settings[key] = value;
+            }
+
             foreach (var (key, value) in _options.Settings)
             {
                 settings[key] = value;
@@ -181,7 +205,21 @@ public class ApiFactory : WebApplicationFactory<Program>
             SchemasToInclude = ["public"],
             TablesToIgnore = [new Table("__EFMigrationsHistory"), new Table("cache_epoch")],
         });
-        await _respawner.ResetAsync(connection);
+
+        // With messaging on, this host's relay, consumers and dispatcher may still be writing the last test's rows. Respawn deletes table by
+        // table, so Postgres can pick it as the victim of a deadlock (40P01) against such a writer; the delete is repeatable, so try again.
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                await _respawner.ResetAsync(connection);
+                break;
+            }
+            catch (PostgresException exception) when (exception.SqlState == PostgresErrorCodes.DeadlockDetected && attempt < 8)
+            {
+                await Task.Delay(100 * attempt);
+            }
+        }
 
         await using (var origin = new NpgsqlCommand("SET session_replication_role = origin", connection))
         {
@@ -189,13 +227,41 @@ public class ApiFactory : WebApplicationFactory<Program>
         }
 
         Payments.Reset();
+        if (PostgresFixture.Current.MailpitStarted)
+        {
+            await new MailpitClient(PostgresFixture.Current.MailpitApiUrl).ClearAsync();
+        }
+
         if (CacheEnabled)
         {
             await PostgresFixture.Current.FlushRedisAsync();
         }
 
+        if (MessagingMode == MessagingTestMode.Rabbit)
+        {
+            await PostgresFixture.Current.PurgeRabbitMqAsync();
+        }
+
         await TestData.InsertOrganizerAsync(ConnectionString, TestData.OrganizerA, "Default organizer");
         await TestData.InsertOrganizerAsync(ConnectionString, TestData.OrganizerB, "Organizer B");
+    }
+
+    /// <summary>
+    /// The mode's settings. Outside Development and Testing the validator refuses SMTP without TLS (the Mailpit way), so those hosts use the
+    /// recording email sender instead.
+    /// </summary>
+    private IReadOnlyDictionary<string, string?> MessagingSettings
+    {
+        get
+        {
+            var settings = MessagingTestMode.Settings(MessagingMode, PostgresFixture.Current).ToDictionary(s => s.Key, s => s.Value);
+            if (settings.Count > 0 && !AllowsLocalKeys)
+            {
+                settings["Notifications:Email:Provider"] = "Recording";
+            }
+
+            return settings;
+        }
     }
 
     /// <summary>The suite's cache mode (<c>ACME_TEST_CACHE</c>) as settings, then the test's own cache settings over it.</summary>
@@ -243,4 +309,7 @@ public sealed record ApiFactoryOptions
     public IReadOnlyDictionary<string, string?> Settings { get; init; } = new Dictionary<string, string?>();
 
     public Action<IServiceCollection>? ConfigureServices { get; init; }
+
+    /// <summary>One of <see cref="MessagingTestMode"/> for this copy only; null takes the suite's <c>ACME_TEST_MESSAGING</c>.</summary>
+    public string? MessagingMode { get; init; }
 }
