@@ -17,7 +17,8 @@ The backend lives in [`backend/`](backend). The frontend apps (organizer portal,
 will live in `web/` from feature 008. Shared files stay at the root: `docker-compose.yml`,
 `.env.example`, `.github/`, `docs/` and `specs/`.
 
-Specifications live in [`specs/`](specs/). The decisions behind the code are in
+Specifications live in [`specs/`](specs/). The prompts, rules and skills given to the AI, and the steps to regenerate the code, are in
+[docs/AI-USAGE.md](docs/AI-USAGE.md). The decisions behind the code are in
 [configuration.md](configuration.md), [backend-scaffold-checklist.md](backend-scaffold-checklist.md)
 and [docs/architecture.md](docs/architecture.md). How each checklist item was met is in the
 [compliance report](docs/compliance-report.md); where secrets live in a deployed environment is in
